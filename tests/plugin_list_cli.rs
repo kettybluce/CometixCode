@@ -1,4 +1,4 @@
-//! Real-binary acceptance tests for `cometix plugin list`.
+//! Real-binary acceptance tests for `cometix plugin list` (2.1.332).
 
 use serde_json::{Value, json};
 use std::fs;
@@ -66,6 +66,12 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+const BUILTIN_IDS: [&str; 3] = [
+    "cc-plugin-agents-md@builtin",
+    "cc-plugin-plugin-authoring@builtin",
+    "cc-plugin-privacy@builtin",
+];
+
 #[test]
 fn plugin_help_lists_management_commands() {
     let fixture = Fixture::new();
@@ -77,61 +83,71 @@ fn plugin_help_lists_management_commands() {
 }
 
 #[test]
-fn plugin_list_empty_matches_official_copy() {
+fn plugin_list_empty_shows_builtins() {
     let fixture = Fixture::new();
     let out = fixture.run(&["plugin", "list"]);
     assert!(out.status.success());
-    assert_eq!(
-        stdout(&out).trim(),
-        "No plugins installed. Use `cometix plugin install` to install a plugin."
-    );
+    let text = stdout(&out);
+    assert!(text.starts_with("Built-in plugins:\n\n  > cc-plugin-agents-md@builtin\n"), "text={text}");
+    assert!(text.contains("    Status: √ enabled\n"));
+    assert!(!text.contains("Installed plugins:"), "no installed section when empty");
 
     let json = fixture.run(&["plugin", "list", "--json"]);
     assert!(json.status.success());
-    assert_eq!(stdout(&json).trim(), "[]");
+    let v: Value = serde_json::from_slice(&json.stdout).unwrap();
+    let arr = v.as_array().unwrap();
+    assert_eq!(arr.len(), 3);
+    assert_eq!(arr[0]["id"], "cc-plugin-agents-md@builtin");
+    assert_eq!(arr[0]["version"], "unknown");
+    assert_eq!(arr[0]["scope"], "user");
+    assert_eq!(arr[0]["enabled"], true);
+    assert_eq!(arr[0]["hasUserConfig"], true);
+    assert!(arr[2].get("hasUserConfig").is_none());
 }
 
 #[test]
 fn plugin_list_disabled_plugin_text_and_json() {
     let fixture = Fixture::new();
     fixture.write_installed(json!({
-        "demo@market": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
+        "demo@mymkt": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
     }));
     let out = fixture.run(&["plugin", "list"]);
     assert!(out.status.success(), "stderr={}", stderr(&out));
     let text = stdout(&out);
-    assert!(text.starts_with("Installed plugins:\n"));
-    assert!(text.contains("  > demo@market\n"));
+    assert!(text.starts_with("Installed plugins:\n"), "text={text}");
+    assert!(text.contains("  > demo@mymkt\n"));
     assert!(text.contains("    Version: 1.0.0\n"));
     assert!(text.contains("    Scope: user\n"));
     assert!(text.contains("    Status: × disabled\n"));
+    assert!(text.contains("Built-in plugins:\n"), "text={text}");
 
     let json_out = fixture.run(&["plugin", "list", "--json"]);
     assert!(json_out.status.success());
     let value: Value = serde_json::from_slice(&json_out.stdout).unwrap();
     let arr = value.as_array().unwrap();
-    assert_eq!(arr.len(), 1);
-    assert_eq!(arr[0]["id"], "demo@market");
+    assert_eq!(arr.len(), 4); // 1 installed + 3 builtin
+    assert_eq!(arr[0]["id"], "demo@mymkt");
     assert_eq!(arr[0]["version"], "1.0.0");
     assert_eq!(arr[0]["scope"], "user");
     assert_eq!(arr[0]["enabled"], false);
     assert_eq!(arr[0]["projectEnabled"], false);
     assert!(arr[0].get("installPath").is_some());
     assert!(arr[0].get("installedAt").is_some());
+    assert_eq!(arr[3]["id"], "cc-plugin-privacy@builtin");
 }
 
 #[test]
 fn plugin_list_enabled_plugin_missing_marketplace_fails_to_load() {
     let fixture = Fixture::new();
     fixture.write_installed(json!({
-        "demo@market": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
+        "demo@mymkt": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
     }));
-    fixture.write_settings(json!({ "demo@market": true }));
+    fixture.write_settings(json!({ "demo@mymkt": true }));
     let out = fixture.run(&["plugin", "list"]);
     assert!(out.status.success(), "stderr={}", stderr(&out));
     let text = stdout(&out);
     assert!(text.contains("    Status: × failed to load\n"), "text={text}");
-    assert!(text.contains("    Error: Marketplace market not found\n"), "text={text}");
+    assert!(text.contains("    Error: Marketplace mymkt not found\n"), "text={text}");
 }
 
 #[test]
@@ -150,14 +166,13 @@ fn plugin_list_help_exits_zero() {
     assert!(stdout(&out).starts_with("Usage: cometix plugin list [options]"));
 }
 
-
 #[test]
 fn plugin_list_data_size_only_with_json() {
     let f = Fixture::new();
     f.write_installed(json!({
-        "demo@market": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
+        "demo@mymkt": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
     }));
-    let sanitized: String = "demo@market"
+    let sanitized: String = "demo@mymkt"
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
         .collect();
@@ -171,16 +186,14 @@ fn plugin_list_data_size_only_with_json() {
     assert_eq!(v[0]["dataDirSize"]["bytes"], 1002);
     assert!(v[0]["dataDirSize"]["human"].is_string());
 
-    // Without --json the flag leaves the text listing unchanged.
     let text = f.run(&["plugin", "list", "--data-size"]);
     assert!(text.status.success());
     assert!(!stdout(&text).contains("dataDirSize"));
 }
 
 #[test]
-fn plugin_list_available_envelope() {
+fn plugin_list_available_envelope_includes_builtins() {
     let f = Fixture::new();
-    // A local directory marketplace that lists one plugin.
     let src = f.root.join("mkt-src");
     fs::create_dir_all(src.join(".claude-plugin")).unwrap();
     fs::write(
@@ -209,7 +222,10 @@ fn plugin_list_available_envelope() {
     let out = f.run(&["plugin", "list", "--json", "--available"]);
     assert!(out.status.success(), "stderr={}", stderr(&out));
     let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(v["installed"].as_array().unwrap().is_empty());
+    // installed = 3 builtins (no user plugins installed)
+    let installed = v["installed"].as_array().unwrap();
+    assert_eq!(installed.len(), 3);
+    assert_eq!(installed[0]["id"], "cc-plugin-agents-md@builtin");
     let a = v["available"].as_array().unwrap();
     assert_eq!(a.len(), 1);
     assert_eq!(a[0]["pluginId"], "foo@mymkt");
@@ -217,7 +233,8 @@ fn plugin_list_available_envelope() {
     assert_eq!(a[0]["marketplaceName"], "mymkt");
     assert_eq!(a[0]["source"], "./foo");
 
-    // Without --available the JSON stays a bare array.
+    // Without --available the JSON stays a bare array (builtins + user plugins).
     let bare = f.run(&["plugin", "list", "--json"]);
-    assert!(serde_json::from_slice::<Value>(&bare.stdout).unwrap().is_array());
+    let bv: Value = serde_json::from_slice(&bare.stdout).unwrap();
+    assert_eq!(bv.as_array().unwrap().len(), 3);
 }

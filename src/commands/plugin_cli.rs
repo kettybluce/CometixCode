@@ -121,9 +121,42 @@ struct PluginRow {
     enabled: bool,
     install_path: String,
     installed_at: Option<String>,
+    last_updated: Option<String>,
+    read_from_folder: Option<String>,
+    folder_version: Option<String>,
     errors: Vec<String>,
     error_details: Vec<Value>,
     project_enabled: bool,
+}
+
+/// A 2.1.332 built-in plugin descriptor for `plugin list`. The official CLI
+/// ships these as bundled plugins; this build exposes their listing descriptors
+/// (bundled content not ported yet).
+#[derive(Debug, Clone, PartialEq)]
+struct BuiltinRow {
+    id: String,
+    enabled: bool,
+    has_user_config: bool,
+}
+
+/// The 2.1.332 built-in plugin set, as `(name, has_userConfig)`, name without
+/// the `@builtin` suffix.
+const BUILTIN_PLUGINS: &[(&str, bool)] = &[
+    ("cc-plugin-agents-md", true),
+    ("cc-plugin-plugin-authoring", false),
+    ("cc-plugin-privacy", false),
+];
+
+fn builtin_rows(enabled: &Value) -> Vec<BuiltinRow> {
+    BUILTIN_PLUGINS
+        .iter()
+        .map(|(name, has_user_config)| BuiltinRow {
+            id: format!("{name}@builtin"),
+            // Built-ins default to enabled unless settings explicitly disable.
+            enabled: !matches!(enabled.get(*name).or_else(|| enabled.get(&format!("{name}@builtin"))), Some(Value::Bool(false))),
+            has_user_config: *has_user_config,
+        })
+        .collect()
 }
 
 impl PluginRow {
@@ -133,7 +166,7 @@ impl PluginRow {
         } else if !self.errors.is_empty() {
             "× failed to load"
         } else {
-            "✓ enabled"
+            "√ enabled"
         }
     }
 }
@@ -568,7 +601,17 @@ fn run_list(args: &[String]) -> i32 {
         index += 1;
     }
 
-    let rows = collect_rows();
+    let mut rows = collect_rows();
+    let enabled_settings = crate::utils::settings::get_initial_settings()
+        .enabled_plugins
+        .unwrap_or(Value::Null);
+    let builtins = builtin_rows(&enabled_settings);
+    // Enrich rows with the source-folder path/version (2.1.332 `Read from`).
+    let enrich = block_on(enrich_folders(&rows));
+    for (row, (read_from, folder_version)) in rows.iter_mut().zip(enrich) {
+        row.read_from_folder = read_from;
+        row.folder_version = folder_version;
+    }
     // `--data-size` only affects `--json` (matches the official contract).
     let data_sizes = if data_size_requested && json {
         let mut sizes = std::collections::HashMap::new();
@@ -592,15 +635,54 @@ fn run_list(args: &[String]) -> i32 {
             let available = block_on(collect_available());
             println!(
                 "{}",
-                render_available(&rows, data_sizes.as_ref(), &available)
+                render_available(&rows, &builtins, data_sizes.as_ref(), &available)
             );
         } else {
-            println!("{}", render_json(&rows, data_sizes.as_ref()));
+            println!("{}", render_json(&rows, &builtins, data_sizes.as_ref()));
         }
     } else {
-        print!("{}", render_text(&rows));
+        print!("{}", render_text(&rows, &builtins));
     }
     0
+}
+
+/// For each installed plugin, resolve its marketplace source folder (for local
+/// directory sources) → `(readFromFolder, folderVersion)`. Network sources yield
+/// `None` for both.
+async fn enrich_folders(rows: &[PluginRow]) -> Vec<(Option<String>, Option<String>)> {
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut read_from = None;
+        let mut folder_version = None;
+        if let Some(info) =
+            crate::utils::plugins::marketplace_manager::get_plugin_by_id(&row.id).await
+            && let Some(source) = info.entry.get("source").and_then(Value::as_str)
+            && let Some(location) = info
+                .marketplace_install_location
+                .as_ref()
+                .and_then(Value::as_str)
+        {
+            let joined = std::path::Path::new(location).join(source);
+            let path = std::fs::canonicalize(&joined)
+                .map(|p| {
+                    let s = p.to_string_lossy().into_owned();
+                    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+                })
+                .unwrap_or_else(|_| joined.to_string_lossy().into_owned());
+            if let Ok(text) =
+                std::fs::read_to_string(joined.join(".claude-plugin").join("plugin.json"))
+                && let Ok(manifest) = serde_json::from_str::<Value>(&text)
+            {
+                folder_version = manifest
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+            }
+            read_from = Some(path);
+        }
+        out.push((read_from, folder_version));
+    }
+    out
 }
 
 fn collect_rows() -> Vec<PluginRow> {
@@ -677,6 +759,10 @@ fn build_rows(
             .get("installedAt")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let last_updated = first
+            .get("lastUpdated")
+            .and_then(Value::as_str)
+            .map(str::to_string);
 
         let is_enabled = plugin_enabled(enabled, id);
         let mut errors = Vec::new();
@@ -699,6 +785,9 @@ fn build_rows(
             enabled: is_enabled,
             install_path,
             installed_at,
+            last_updated,
+            read_from_folder: None,
+            folder_version: None,
             errors,
             error_details,
             project_enabled: false,
@@ -707,20 +796,32 @@ fn build_rows(
     rows
 }
 
-fn render_text(rows: &[PluginRow]) -> String {
-    if rows.is_empty() {
-        return "No plugins installed. Use `cometix plugin install` to install a plugin.\n"
-            .to_string();
-    }
-    let mut out = String::from("Installed plugins:\n");
-    for row in rows {
-        out.push_str(&format!("\n  > {}\n", row.id));
-        out.push_str(&format!("    Version: {}\n", row.version));
-        out.push_str(&format!("    Scope: {}\n", row.scope));
-        out.push_str(&format!("    Status: {}\n", row.status()));
-        for error in &row.errors {
-            out.push_str(&format!("    Error: {error}\n"));
+fn render_text(rows: &[PluginRow], builtins: &[BuiltinRow]) -> String {
+    let mut out = String::new();
+    if !rows.is_empty() {
+        out.push_str("Installed plugins:\n");
+        for row in rows {
+            out.push_str(&format!("\n  > {}\n", row.id));
+            out.push_str(&format!("    Version: {}\n", row.version));
+            if let Some(read_from) = &row.read_from_folder {
+                out.push_str(&format!("    Read from: {read_from}\n"));
+            }
+            out.push_str(&format!("    Scope: {}\n", row.scope));
+            out.push_str(&format!("    Status: {}\n", row.status()));
+            for error in &row.errors {
+                out.push_str(&format!("    Error: {error}\n"));
+            }
         }
+        out.push('\n');
+    }
+    out.push_str("Built-in plugins:\n");
+    for builtin in builtins {
+        let status = if builtin.enabled {
+            "√ enabled"
+        } else {
+            "× disabled"
+        };
+        out.push_str(&format!("\n  > {}\n    Status: {status}\n", builtin.id));
     }
     out.push('\n');
     out
@@ -740,10 +841,25 @@ fn row_to_value(
         "installPath".to_string(),
         Value::String(row.install_path.clone()),
     );
+    if let Some(read_from) = &row.read_from_folder {
+        object.insert("readFromFolder".to_string(), Value::String(read_from.clone()));
+    }
+    if let Some(folder_version) = &row.folder_version {
+        object.insert(
+            "folderVersion".to_string(),
+            Value::String(folder_version.clone()),
+        );
+    }
     if let Some(installed_at) = &row.installed_at {
         object.insert(
             "installedAt".to_string(),
             Value::String(installed_at.clone()),
+        );
+    }
+    if let Some(last_updated) = &row.last_updated {
+        object.insert(
+            "lastUpdated".to_string(),
+            Value::String(last_updated.clone()),
         );
     }
     if !row.errors.is_empty() {
@@ -771,27 +887,37 @@ fn row_to_value(
     Value::Object(object)
 }
 
+fn builtin_to_value(builtin: &BuiltinRow) -> Value {
+    let mut object = Map::new();
+    object.insert("id".to_string(), Value::String(builtin.id.clone()));
+    object.insert("version".to_string(), Value::String("unknown".to_string()));
+    object.insert("scope".to_string(), Value::String("user".to_string()));
+    object.insert("enabled".to_string(), Value::Bool(builtin.enabled));
+    if builtin.has_user_config {
+        object.insert("hasUserConfig".to_string(), Value::Bool(true));
+    }
+    Value::Object(object)
+}
+
 fn render_json(
     rows: &[PluginRow],
+    builtins: &[BuiltinRow],
     data_sizes: Option<&std::collections::HashMap<String, crate::utils::plugins::plugin_directories::PluginDataDirSize>>,
 ) -> String {
-    let array: Vec<Value> = rows
-        .iter()
-        .map(|row| row_to_value(row, data_sizes))
-        .collect();
+    let mut array: Vec<Value> = rows.iter().map(|row| row_to_value(row, data_sizes)).collect();
+    array.extend(builtins.iter().map(builtin_to_value));
     serde_json::to_string_pretty(&Value::Array(array)).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// The `--json --available` envelope: `{installed, available}`.
 fn render_available(
     rows: &[PluginRow],
+    builtins: &[BuiltinRow],
     data_sizes: Option<&std::collections::HashMap<String, crate::utils::plugins::plugin_directories::PluginDataDirSize>>,
     available: &[Value],
 ) -> String {
-    let installed: Vec<Value> = rows
-        .iter()
-        .map(|row| row_to_value(row, data_sizes))
-        .collect();
+    let mut installed: Vec<Value> = rows.iter().map(|row| row_to_value(row, data_sizes)).collect();
+    installed.extend(builtins.iter().map(builtin_to_value));
     let mut object = Map::new();
     object.insert("installed".to_string(), Value::Array(installed));
     object.insert("available".to_string(), Value::Array(available.to_vec()));
@@ -854,46 +980,51 @@ mod tests {
     fn empty_listing_matches_official_copy() {
         let rows = build_rows(&installed(serde_json::json!({})), &Value::Null, &HashSet::new());
         assert!(rows.is_empty());
+        let builtins = builtin_rows(&Value::Null);
         assert_eq!(
-            render_text(&rows),
-            "No plugins installed. Use `cometix plugin install` to install a plugin.\n"
+            render_text(&rows, &builtins),
+            "Built-in plugins:\n\n  > cc-plugin-agents-md@builtin\n    Status: \u{221a} enabled\n\n  > cc-plugin-plugin-authoring@builtin\n    Status: \u{221a} enabled\n\n  > cc-plugin-privacy@builtin\n    Status: \u{221a} enabled\n\n"
         );
-        assert_eq!(render_json(&rows, None), "[]");
+        let json: Value = serde_json::from_str(&render_json(&rows, &builtins, None)).unwrap();
+        let arr = json.as_array().unwrap();
+        assert_eq!(arr.len(), 3);
+        assert_eq!(arr[0]["id"], "cc-plugin-agents-md@builtin");
+        assert_eq!(arr[0]["version"], "unknown");
+        assert_eq!(arr[0]["hasUserConfig"], true);
+        assert_eq!(arr[2]["id"], "cc-plugin-privacy@builtin");
+        assert!(arr[2].get("hasUserConfig").is_none());
     }
 
     #[test]
     fn disabled_and_failed_rows_render_official_text() {
         let data = installed(serde_json::json!({
             "alpha@mkt": [{ "scope": "project", "installPath": "C:/cache/alpha", "installedAt": "2026-02-02T00:00:00.000Z" }],
-            "demo@market": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
+            "demo@mymkt": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
         }));
-        // demo enabled via settings; alpha not enabled.
-        let enabled = serde_json::json!({ "demo@market": true, "alpha@mkt": false });
-        let known = HashSet::new(); // no marketplaces known → enabled demo fails to load
-
-        let rows = build_rows(&data, &enabled, &known);
+        let enabled = serde_json::json!({ "demo@mymkt": true, "alpha@mkt": false });
+        let rows = build_rows(&data, &enabled, &HashSet::new());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].id, "alpha@mkt");
         assert_eq!(rows[0].version, "unknown");
-        assert_eq!(rows[0].status(), "× disabled");
-        assert_eq!(rows[1].id, "demo@market");
-        assert_eq!(rows[1].status(), "× failed to load");
-        assert_eq!(rows[1].errors, vec!["Marketplace market not found".to_string()]);
-
-        let text = render_text(&rows);
-        let expected = "Installed plugins:\n\n  > alpha@mkt\n    Version: unknown\n    Scope: project\n    Status: × disabled\n\n  > demo@market\n    Version: 1.0.0\n    Scope: user\n    Status: × failed to load\n    Error: Marketplace market not found\n\n";
-        assert_eq!(text, expected);
+        assert_eq!(rows[0].status(), "\u{00d7} disabled");
+        assert_eq!(rows[1].id, "demo@mymkt");
+        assert_eq!(rows[1].status(), "\u{00d7} failed to load");
+        assert_eq!(rows[1].errors, vec!["Marketplace mymkt not found".to_string()]);
+        let text = render_text(&rows, &[]);
+        assert!(text.starts_with("Installed plugins:\n\n  > alpha@mkt\n"));
+        assert!(text.contains("Status: \u{00d7} disabled"));
+        assert!(text.contains("Marketplace mymkt not found"));
+        assert!(text.contains("Built-in plugins:"));
     }
 
     #[test]
     fn json_keeps_official_field_order_and_errors() {
         let data = installed(serde_json::json!({
-            "demo@market": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
+            "demo@mymkt": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
         }));
-        let enabled = serde_json::json!({ "demo@market": true });
+        let enabled = serde_json::json!({ "demo@mymkt": true });
         let rows = build_rows(&data, &enabled, &HashSet::new());
-        let json = render_json(&rows, None);
-        // Field order preserved by serde_json `preserve_order`.
+        let json = render_json(&rows, &[], None);
         let id_pos = json.find("\"id\"").unwrap();
         let version_pos = json.find("\"version\"").unwrap();
         let scope_pos = json.find("\"scope\"").unwrap();
@@ -910,12 +1041,12 @@ mod tests {
     #[test]
     fn enabled_plugin_with_known_marketplace_is_enabled() {
         let data = installed(serde_json::json!({
-            "demo@market": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
+            "demo@mymkt": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
         }));
-        let enabled = serde_json::json!({ "demo@market": true });
-        let known: HashSet<String> = ["market".to_string()].into_iter().collect();
+        let enabled = serde_json::json!({ "demo@mymkt": true });
+        let known: HashSet<String> = ["mymkt".to_string()].into_iter().collect();
         let rows = build_rows(&data, &enabled, &known);
-        assert_eq!(rows[0].status(), "✓ enabled");
+        assert_eq!(rows[0].status(), "\u{221a} enabled");
         assert!(rows[0].errors.is_empty());
     }
 
@@ -1011,7 +1142,7 @@ mod tests {
             "marketplaceName": "mymkt",
             "source": "./foo"
         })];
-        let rendered = render_available(&rows, None, &avail);
+        let rendered = render_available(&rows, &[], None, &avail);
         let v: Value = serde_json::from_str(&rendered).unwrap();
         assert!(v["installed"].as_array().unwrap().is_empty());
         assert_eq!(v["available"].as_array().unwrap().len(), 1);
