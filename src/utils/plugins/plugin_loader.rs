@@ -2096,7 +2096,12 @@ pub(crate) fn node_path_join(plugin_path: &Path, relative_path: &str) -> PathBuf
         match component {
             Component::Prefix(prefix) => out.push(prefix.as_os_str()),
             Component::RootDir => {
-                if out.as_os_str().is_empty() {
+                // After a Windows drive `Prefix("C:")` the buffer is non-empty
+                // but has no root separator yet; add it (Node path.join keeps
+                // `C:\`). Empty buffers also get the separator, as before.
+                let needs_separator = out.as_os_str().is_empty()
+                    || out.to_string_lossy().ends_with(':');
+                if needs_separator {
                     out.push(std::path::MAIN_SEPARATOR.to_string());
                 }
             }
@@ -2696,6 +2701,18 @@ mod tests {
         assert_eq!(
             node_path_join(Path::new("/"), "../../b"),
             PathBuf::from("/b")
+        );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn node_join_keeps_windows_drive_root_separator() {
+        assert_eq!(
+            node_path_join(Path::new(r"C:\Users\a\mkt"), "./foo"),
+            PathBuf::from(r"C:\Users\a\mkt\foo")
+        );
+        assert_eq!(
+            node_path_join(Path::new(r"C:\Users\a\mkt"), "../b"),
+            PathBuf::from(r"C:\Users\a\b")
         );
     }
     #[test]

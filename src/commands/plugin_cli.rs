@@ -161,6 +161,9 @@ pub fn maybe_run_plugin_cli(argv: &[String]) -> Option<i32> {
         Some("install") | Some("i") => {
             Some(crate::commands::plugin_install_cli::run_plugin_install(&rest[1..]))
         }
+        Some("update") => {
+            Some(crate::commands::plugin_update_cli::run_plugin_update(&rest[1..]))
+        }
         Some("prune") | Some("autoremove") => Some(run_prune(&rest[1..])),
         Some("tag") => Some(crate::commands::plugin_tag_cli::run_plugin_tag(&rest[1..])),
         Some("marketplace") => {
