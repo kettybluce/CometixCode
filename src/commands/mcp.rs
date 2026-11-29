@@ -201,7 +201,7 @@ Options:
 
 fn print_mcp_add_json_help() {
     println!(
-        "Usage: cometix mcp add-json [options] <name> <json|->\n\nOptions:\n  -s, --scope <scope>  local (default), user, or project\n      --help           Show this help\n\nUse '-' as the JSON argument to read the server configuration from stdin."
+        "Usage: cometix mcp add-json [options] <name> <json>\n\nAdd an MCP server (stdio, SSE, HTTP, or WebSocket) with a JSON string, or - to\nread it from stdin\n\nOptions:\n  --client-secret      Prompt for OAuth client secret (or set MCP_CLIENT_SECRET\n                       env var)\n  -h, --help           Display help for command\n  -s, --scope <scope>  Configuration scope (local, user, or project) (default:\n                       \"local\")"
     );
 }
 
@@ -225,12 +225,14 @@ fn print_mcp_logout_help() {
 
 fn print_mcp_get_help() {
     println!(
-        "Usage: cometix mcp get [options] <name>\n\nGet details about an MCP server. Unapproved .mcp.json servers are shown as pending approval and are not connected to; approved servers are health-checked unless disabled for this project.\n\nOptions:\n  -h, --help  Display help for command"
+        "Usage: cometix mcp get [options] <name>\n\nGet details about an MCP server. Unapproved .mcp.json servers are shown as ⏸\nPending approval and not connected to; approved servers are health-checked\nunless disabled for this project.\n\nOptions:\n  -h, --help  Display help for command"
     );
 }
 
 fn print_mcp_list_help() {
-    println!("Usage: cometix mcp list\n\nList configured MCP servers and check approved servers.");
+    println!(
+        "Usage: cometix mcp list [options]\n\nList configured MCP servers. Unapproved .mcp.json servers are shown as ⏸ Pending\napproval and not connected to; approved servers are health-checked unless\ndisabled for this project.\n\nOptions:\n  -h, --help  Display help for command"
+    );
 }
 
 fn print_mcp_remove_help() {
