@@ -1055,7 +1055,7 @@ fn mcp_get_reports_stdio_details_and_health() {
         "stdout={stdout}"
     );
     assert!(
-        stdout.contains("Status: ✘ Failed to connect"),
+        stdout.contains("Status: × Failed to connect"),
         "stdout={stdout}"
     );
     assert!(
@@ -1195,7 +1195,7 @@ fn mcp_get_redacts_failed_remote_issue_but_keeps_details() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "stdout={stdout}\nstderr={stderr}");
     assert!(
-        stdout.contains("Status: ✘ Failed to connect"),
+        stdout.contains("Status: × Failed to connect"),
         "stdout={stdout}"
     );
     let issue = stdout

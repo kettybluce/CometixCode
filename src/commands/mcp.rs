@@ -258,8 +258,8 @@ impl McpListState {
 
     fn as_get_status(self) -> &'static str {
         match self {
-            Self::Connected => "✔ Connected",
-            Self::Failed => "✘ Failed to connect",
+            Self::Connected => "√ Connected",
+            Self::Failed => "× Failed to connect",
             Self::NeedsAuth => "! Needs authentication",
             Self::PendingApproval => "⏸ Pending approval (run `claude` to approve)",
             Self::Pending | Self::Disabled => "- Not configured",
@@ -525,11 +525,9 @@ fn print_mcp_get_details(
         println!("  Type: stdio");
         println!("  Command: {}", config.command.as_deref().unwrap_or(""));
         println!("  Args: {}", config.args.join(" "));
-        if !config.env.is_empty() {
-            println!("  Environment:");
-            for (key, value) in &config.env {
-                println!("    {key}={value}");
-            }
+        println!("  Environment:");
+        for (key, value) in &config.env {
+            println!("    {key}={value}");
         }
     } else {
         println!("  Type: {}", config.transport.as_str());
@@ -698,7 +696,7 @@ fn run_mcp_list_cli(args: &[String]) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Checking MCP server health...\n");
+    println!("Checking MCP server health…\n");
     let results = runtime.block_on(async {
         futures::future::join_all(rows.iter().map(|row| async move {
             if let Some(state) = row.state {
@@ -1350,6 +1348,7 @@ fn run_mcp_add_cli(args: &[String]) -> anyhow::Result<()> {
         let project = crate::utils::config::normalize_project_path(
             &crate::utils::config::get_project_path_for_config().to_string_lossy(),
         );
+        let project = project.strip_prefix("//?/").unwrap_or(&project).to_string();
         println!("File modified: {} [project: {project}]", path.display());
     } else {
         println!("File modified: {}", path.display());
