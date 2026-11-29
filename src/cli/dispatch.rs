@@ -153,6 +153,14 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
         return crate::commands::purge::maybe_run_purge_cli(&config.argv);
     }
 
+    // `plugin list` is the first shell slice of the plugin surface. Other
+    // plugin subcommands still fall through to the unimplemented guard.
+    if matches!(config.subcommand.as_deref(), Some("plugin") | Some("plugins"))
+        && let Some(code) = crate::commands::plugin_cli::maybe_run_plugin_cli(&config.argv)
+    {
+        return Some(code);
+    }
+
     // Preserve historical ant-only / feature-gated messaging where useful,
     // but unify on `Unimplemented:` for incomplete commander surface.
     let reasons = config.unimplemented_reasons();

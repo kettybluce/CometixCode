@@ -412,6 +412,7 @@ Live:
       auto-mode [command]        Inspect or reset auto mode configuration
       import [options] [source]  Import config from another agent (unavailable in 2.1.332)
       purge [options] [path]     Delete a project's local Claude Code data
+      plugin list [--json]       List installed plugins
   -p, --print                Headless/print path
       --output-format / --input-format / --json-schema / --stream-json
       --include-partial-messages / --replay-user-messages
