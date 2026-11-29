@@ -46,6 +46,7 @@ pub mod permissions;
 pub mod plan;
 pub mod plugin;
 pub mod plugin_cli;
+pub mod plugin_init_cli;
 pub mod purge;
 pub mod reload_plugins;
 pub mod rename;

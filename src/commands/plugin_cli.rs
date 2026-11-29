@@ -144,6 +144,9 @@ pub fn maybe_run_plugin_cli(argv: &[String]) -> Option<i32> {
         Some("enable") => Some(run_toggle("enable", &rest[1..])),
         Some("disable") => Some(run_toggle("disable", &rest[1..])),
         Some("uninstall") | Some("remove") => Some(run_uninstall(&rest[1..])),
+        Some("init") | Some("new") => {
+            Some(crate::commands::plugin_init_cli::run_plugin_init(&rest[1..]))
+        }
         _ => None,
     }
 }
