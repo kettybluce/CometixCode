@@ -7,6 +7,7 @@
 //! fields. `add`/`remove`/`update` are a later slice (network/local mutations).
 
 use serde_json::{Map, Value};
+use std::path::Path;
 
 const MARKETPLACE_HELP: &str = "Usage: cometix plugin marketplace [options] [command]
 
@@ -41,8 +42,169 @@ pub fn run_plugin_marketplace(args: &[String]) -> Option<i32> {
         }
         Some("list") => Some(run_list(&args[1..])),
         Some("remove") | Some("rm") => Some(run_remove(&args[1..])),
+        Some("add") => Some(run_add(&args[1..])),
         _ => None,
     }
+}
+
+const ADD_HELP: &str = "Usage: cometix plugin marketplace add [options] <source>
+
+Add a marketplace from a URL, path, or GitHub repo
+
+Options:
+  --claudeai           Add the marketplace of this name that claude.ai hosts for
+                       you, by its listed name or its local name (see: cometix
+                       plugin marketplace list)
+  -h, --help           Display help for command
+  --json               Print one machine-readable result line as the last line
+                       on stdout (same exit codes)
+  --scope <scope>      Where to declare the marketplace: user (default),
+                       project, or local
+  --sparse <paths...>  Limit checkout to specific directories via git
+                       sparse-checkout (for monorepos). Example: --sparse
+                       .claude-plugin plugins";
+
+/// Maps to: CC `plugin marketplace add`. Builds the source value, delegates the
+/// fetch/cache/record to `add_marketplace_source`, then declares it in the
+/// chosen settings scope. Only a local directory source is fully exercised
+/// locally; URL/GitHub sources need the network.
+fn run_add(args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!("{ADD_HELP}");
+        return 0;
+    }
+    let mut json = false;
+    let mut scope = "user".to_string();
+    let mut source_arg: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--json" => json = true,
+            "--claudeai" => {}
+            "--scope" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => scope = value.clone(),
+                    None => {
+                        eprintln!("error: option '--scope <scope>' argument missing");
+                        return 1;
+                    }
+                }
+            }
+            other if other.starts_with("--scope=") => scope = other["--scope=".len()..].to_string(),
+            "--sparse" => {
+                index += 1;
+                while args.get(index).is_some_and(|v| !v.starts_with('-')) {
+                    index += 1;
+                }
+                index -= 1;
+            }
+            other if other.starts_with('-') => {
+                eprintln!("error: unknown option '{other}'");
+                return 1;
+            }
+            _ => {
+                if source_arg.is_some() {
+                    eprintln!("error: too many arguments for 'plugin marketplace add'. Expected 1 argument but got 2.");
+                    return 1;
+                }
+                source_arg = Some(arg.clone());
+            }
+        }
+        index += 1;
+    }
+    let Some(source_arg) = source_arg else {
+        eprintln!("error: missing required argument 'source'");
+        return 1;
+    };
+    let setting = match scope.as_str() {
+        "user" => crate::utils::settings::constants::SettingSource::User,
+        "project" => crate::utils::settings::constants::SettingSource::Project,
+        "local" => crate::utils::settings::constants::SettingSource::Local,
+        _ => {
+            eprintln!("error: option '--scope <scope>' argument '{scope}' is invalid");
+            return 1;
+        }
+    };
+    let source = match build_source(&source_arg) {
+        Ok(source) => source,
+        Err(message) => {
+            eprintln!("{message}");
+            return 1;
+        }
+    };
+
+    if !json {
+        print!("Adding marketplace…");
+    }
+    match block_on(crate::utils::plugins::marketplace_manager::add_marketplace_source(&source, None)) {
+        Ok(added) => {
+            let mut entries = crate::utils::settings::get_settings_for_source(setting)
+                .and_then(|s| s.extra_known_marketplaces)
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            entries.insert(added.name.clone(), added.resolved_source.clone());
+            let _ = crate::utils::settings::update_settings_for_source(
+                setting,
+                &Map::from_iter([(
+                    "extraKnownMarketplaces".to_string(),
+                    Value::Object(entries),
+                )]),
+            );
+            let message = format!(
+                "Successfully added marketplace: {} (declared in {scope} settings)",
+                added.name
+            );
+            if json {
+                let line = serde_json::json!({
+                    "command": "marketplace-add",
+                    "outcome": "ok",
+                    "marketplace": added.name,
+                    "message": message,
+                });
+                println!("{}", serde_json::to_string(&line).unwrap_or_default());
+            } else {
+                println!("√ {message}");
+            }
+            0
+        }
+        Err(error) => {
+            if !json {
+                println!();
+            }
+            eprintln!("× Failed to add marketplace: {error}");
+            1
+        }
+    }
+}
+
+fn build_source(arg: &str) -> Result<Value, String> {
+    if arg.contains("://") {
+        return Ok(serde_json::json!({ "source": "git", "url": arg }));
+    }
+    let path = Path::new(arg);
+    if path.exists() {
+        let abs = std::fs::canonicalize(arg)
+            .map(|p| {
+                let s = p.to_string_lossy().into_owned();
+                s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+            })
+            .unwrap_or_else(|_| arg.to_string());
+        return Ok(serde_json::json!({ "source": "directory", "path": abs }));
+    }
+    // `owner/repo` GitHub shorthand.
+    if arg.matches('/').count() == 1 && !arg.contains('\\') && !arg.contains(':') {
+        return Ok(serde_json::json!({ "source": "github", "repo": arg }));
+    }
+    let abs = if path.is_absolute() {
+        arg.to_string()
+    } else {
+        std::env::current_dir()
+            .map(|d| d.join(arg).to_string_lossy().into_owned())
+            .unwrap_or_else(|_| arg.to_string())
+    };
+    Err(format!("× Path does not exist: {abs}"))
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {

@@ -167,3 +167,71 @@ fn marketplace_remove_missing_and_no_arg_and_builtin() {
     assert!(builtin.status.success());
     assert!(stdout(&builtin).contains("Anthropic Directory is off."));
 }
+
+impl Fixture {
+    fn add_src(&self, name: &str) -> PathBuf {
+        let src = self.root.join(format!("src-{name}"));
+        fs::create_dir_all(src.join(".claude-plugin")).unwrap();
+        fs::write(
+            src.join(".claude-plugin").join("marketplace.json"),
+            format!(r#"{{"name":"{name}","owner":{{"name":"me"}},"plugins":[]}}"#),
+        )
+        .unwrap();
+        src
+    }
+    fn settings(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.home.join("settings.json")).unwrap()).unwrap()
+    }
+}
+
+#[test]
+fn marketplace_add_local_dir_records_and_declares() {
+    let f = Fixture::new();
+    let src = f.add_src("mymkt");
+    let out = f.run(&["plugin", "marketplace", "add", &src.to_string_lossy()]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("Adding marketplace…"), "out={text}");
+    assert!(
+        text.contains("√ Successfully added marketplace: mymkt (declared in user settings)"),
+        "out={text}"
+    );
+    assert!(f.known_has("mymkt"));
+    assert!(f.settings()["extraKnownMarketplaces"]["mymkt"].is_object());
+}
+
+#[test]
+fn marketplace_add_json() {
+    let f = Fixture::new();
+    let src = f.add_src("mymkt");
+    let out = f.run(&["plugin", "marketplace", "add", &src.to_string_lossy(), "--json"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["command"], "marketplace-add");
+    assert_eq!(v["outcome"], "ok");
+    assert_eq!(v["marketplace"], "mymkt");
+    assert!(v["message"].as_str().unwrap().contains("declared in user settings"));
+}
+
+#[test]
+fn marketplace_add_errors() {
+    let f = Fixture::new();
+    let missing = f.run(&["plugin", "marketplace", "add", "C:/definitely/not/here/xyz"]);
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("× Path does not exist:"), "stderr={}", stderr(&missing));
+
+    let bad = f.root.join("bad-src");
+    fs::create_dir_all(bad.join(".claude-plugin")).unwrap();
+    fs::write(bad.join(".claude-plugin").join("marketplace.json"), r#"{"name":"bad"}"#).unwrap();
+    let invalid = f.run(&["plugin", "marketplace", "add", &bad.to_string_lossy()]);
+    assert!(!invalid.status.success());
+    assert!(
+        stderr(&invalid).contains("× Failed to add marketplace:"),
+        "stderr={}",
+        stderr(&invalid)
+    );
+
+    let no_arg = f.run(&["plugin", "marketplace", "add"]);
+    assert!(!no_arg.status.success());
+    assert_eq!(stderr(&no_arg).trim(), "error: missing required argument 'source'");
+}
