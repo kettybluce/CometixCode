@@ -249,7 +249,7 @@ fn build_plan(options: &PurgeOptions) -> Result<PurgePlan, String> {
         });
         if dir.is_none() && keys.is_empty() {
             return Err(format!(
-                "No Claude Code project state found under {}.",
+                "No Claude Code project data found under {}.",
                 cfg_home.display()
             ));
         }
@@ -304,7 +304,7 @@ fn build_plan(options: &PurgeOptions) -> Result<PurgePlan, String> {
     let configs: Vec<String> = config_key.into_iter().collect();
     if dir.is_none() && configs.is_empty() {
         return Err(format!(
-            "No Claude Code project state found for {raw} under {}.",
+            "No Claude Code project data found for {raw} under {}.",
             cfg_home.display()
         ));
     }

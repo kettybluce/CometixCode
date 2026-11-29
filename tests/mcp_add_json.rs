@@ -1219,7 +1219,7 @@ fn mcp_get_reports_missing_server() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
     assert!(
-        stderr.contains("No MCP server named \"missing\". Run \"claude mcp add\" to add one."),
+        stderr.contains("No MCP server named \"missing\". Run `claude mcp add` to add one."),
         "stderr={stderr}"
     );
 }

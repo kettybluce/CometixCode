@@ -230,7 +230,7 @@ fn purge_reports_no_state_for_unknown_path() {
     let empty = fixture.project("empty");
     let out = fixture.run(&["purge", "--dry-run", &empty.to_string_lossy()], None);
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("No Claude Code project state found for"));
+    assert!(stderr(&out).contains("No Claude Code project data found for"));
     assert!(stderr(&out).contains("under"));
 }
 

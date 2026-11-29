@@ -89,7 +89,7 @@ pub fn maybe_run_mcp_cli(argv: &[String]) -> Option<i32> {
                 0
             }
             Err(error) => {
-                eprintln!("Error: {error}");
+                eprintln!("{error}");
                 1
             }
         }),
@@ -613,7 +613,7 @@ fn run_mcp_get_cli(args: &[String]) -> anyhow::Result<()> {
 
     let config =
         crate::services::mcp::config::get_mcp_config_by_name_readonly(name).ok_or_else(|| {
-            anyhow::anyhow!("No MCP server named \"{name}\". Run \"claude mcp add\" to add one.")
+            anyhow::anyhow!("No MCP server named \"{name}\". Run `claude mcp add` to add one.")
         })?;
     let project_config = crate::utils::config::get_current_project_config();
     let runtime = tokio::runtime::Builder::new_multi_thread()
