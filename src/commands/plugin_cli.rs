@@ -102,6 +102,17 @@ Options:
   -y, --yes            Skip the --prune confirmation prompt (required when stdin
                        or stdout is not a TTY)";
 
+const PRUNE_HELP: &str = "Usage: cometix plugin prune|autoremove [options]
+
+Remove auto-installed dependencies that are no longer needed
+
+Options:
+  --dry-run            List what would be removed without removing
+  -h, --help           Display help for command
+  -s, --scope <scope>  Prune at scope: user, project, or local (default: \"user\")
+  -y, --yes            Skip the confirmation prompt (required when stdin or
+                       stdout is not a TTY)";
+
 #[derive(Debug, Clone, PartialEq)]
 struct PluginRow {
     id: String,
@@ -147,6 +158,7 @@ pub fn maybe_run_plugin_cli(argv: &[String]) -> Option<i32> {
         Some("init") | Some("new") => {
             Some(crate::commands::plugin_init_cli::run_plugin_init(&rest[1..]))
         }
+        Some("prune") | Some("autoremove") => Some(run_prune(&rest[1..])),
         _ => None,
     }
 }
@@ -374,6 +386,59 @@ fn uninstall_output(
             (String::new(), human, 1)
         }
     }
+}
+
+fn prune_message(scope: PluginScope) -> String {
+    format!(
+        "Nothing to prune (no auto-installed plugins at {} scope).",
+        scope_str(scope)
+    )
+}
+
+/// Maps to: CC `plugin prune|autoremove`. This build has no plugin-dependency
+/// auto-install chain, so there are never auto-installed plugins to prune; the
+/// command correctly reports that. `--dry-run`/`-y` are accepted no-ops.
+fn run_prune(args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!("{PRUNE_HELP}");
+        return 0;
+    }
+    let mut scope_arg: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--dry-run" | "-y" | "--yes" => {}
+            "-s" | "--scope" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => scope_arg = Some(value.clone()),
+                    None => {
+                        eprintln!("error: option '-s, --scope <scope>' argument missing");
+                        return 1;
+                    }
+                }
+            }
+            other if other.starts_with("--scope=") => {
+                scope_arg = Some(other["--scope=".len()..].to_string());
+            }
+            other if other.starts_with('-') => {
+                eprintln!("error: unknown option '{other}'");
+                return 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    let scope = match scope_arg.as_deref().map(assert_installable_scope).transpose() {
+        Ok(scope) => scope.unwrap_or(PluginScope::User),
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    println!("{}", prune_message(scope));
+    0
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -843,6 +908,18 @@ mod tests {
         assert!(out.contains("\"outcome\":\"ok\""));
         assert!(out.contains("\"all\":true"));
         assert!(out.contains("\"message\":\"Disabled 2 plugins\""));
+    }
+
+    #[test]
+    fn prune_message_matches_official_copy() {
+        assert_eq!(
+            prune_message(PluginScope::User),
+            "Nothing to prune (no auto-installed plugins at user scope)."
+        );
+        assert_eq!(
+            prune_message(PluginScope::Project),
+            "Nothing to prune (no auto-installed plugins at project scope)."
+        );
     }
 
     #[test]
