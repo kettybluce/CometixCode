@@ -387,8 +387,13 @@ fn redact_mcp_issue(
     error: &str,
     config: &crate::services::mcp::types::ScopedMcpServerConfig,
 ) -> String {
+    let error = if error.contains("connection closed") && error.contains("initialize response") {
+        "CONNECTION_CLOSED: Connection closed".to_string()
+    } else {
+        error.to_string()
+    };
     let error = config.url.as_deref().map_or_else(
-        || error.to_string(),
+        || error.clone(),
         |url| error.replace(url, "<redacted URL>"),
     );
     static URL_PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
