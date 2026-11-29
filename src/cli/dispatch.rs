@@ -147,6 +147,12 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
         return crate::commands::import::maybe_run_import_cli(&config.argv);
     }
 
+    // `purge` deletes this machine's project state (transcripts + the
+    // `~/.claude.json` project entry); it owns its own output and confirmation.
+    if config.subcommand.as_deref() == Some("purge") {
+        return crate::commands::purge::maybe_run_purge_cli(&config.argv);
+    }
+
     // Preserve historical ant-only / feature-gated messaging where useful,
     // but unify on `Unimplemented:` for incomplete commander surface.
     let reasons = config.unimplemented_reasons();

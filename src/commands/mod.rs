@@ -45,6 +45,7 @@ pub mod output_style;
 pub mod permissions;
 pub mod plan;
 pub mod plugin;
+pub mod purge;
 pub mod reload_plugins;
 pub mod rename;
 pub mod resume;

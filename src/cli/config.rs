@@ -232,7 +232,8 @@ impl CliConfig {
                     && self.subcommand.as_deref() != Some("doctor")
                     && self.subcommand.as_deref() != Some("auto-mode")
                     && self.subcommand.as_deref() != Some("auth")
-                    && self.subcommand.as_deref() != Some("import"))
+                    && self.subcommand.as_deref() != Some("import")
+                    && self.subcommand.as_deref() != Some("purge"))
                     || self.worktree
                     || self.tmux
                     || self.remote
@@ -286,6 +287,7 @@ impl CliConfig {
             && sub != "auto-mode"
             && sub != "auth"
             && sub != "import"
+            && sub != "purge"
         {
             reasons.push(sub.clone());
         }
@@ -409,6 +411,7 @@ Live:
       doctor                     Check installation health (text report)
       auto-mode [command]        Inspect or reset auto mode configuration
       import [options] [source]  Import config from another agent (unavailable in 2.1.332)
+      purge [options] [path]     Delete a project's local Claude Code data
   -p, --print                Headless/print path
       --output-format / --input-format / --json-schema / --stream-json
       --include-partial-messages / --replay-user-messages

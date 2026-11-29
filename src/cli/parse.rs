@@ -19,6 +19,7 @@ const SUBCOMMANDS: &[&str] = &[
     "auto-mode",
     "import",
     "install",
+    "purge",
     "setup-token",
     "migrate",
     "remote-control",

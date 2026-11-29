@@ -27,7 +27,7 @@
 |---|---|---|---|
 | P0 基线 | 保存原版 help、版本、最新 changelog、仓库指纹；建立 Rust 与 nextest 环境；检查合入版本 | 可定位的命令、退出码、测试报告与产物指纹；既有失败独立登记 | 已完成：原版参考、环境、合入检查、完整开发构建和真实测试证据已记录 |
 | P1 CLI 与 MCP | 关闭严格解析、值域、优先级、参数遗漏问题；补 `mcp serve`；回归新增 11 个参数、Desktop 导入、doctor | 正常、非法、缺参、重复参数、配置覆盖与实际二进制行为有证据；stdio MCP 有完整初始化/列工具/调用/退出测试 | 参数解析与 stdio MCP 已完成真实二进制验收；剩余值域、配置优先级和运行期副作用待继续 |
-| P2 本地管理命令 | `auth`、`auto-mode`、`install/update`、`import`、`purge`，以及 plugin/marketplace 管理面 | 用户可从 shell 完成实际管理流程；副作用隔离、持久化回读与错误边界均覆盖 | 进行中：`doctor`、`auto-mode` 已完成真实二进制验收；`import` 已对齐 2.1.332 的未开放契约（原版不执行导入）；`auth status/logout` 与 `login` 帮助/参数契约已完成，真实 OAuth 登录和服务端撤销仍关闭；`install/update`、`purge` 与 plugin/marketplace 管理面未完成 |
+| P2 本地管理命令 | `auth`、`auto-mode`、`install/update`、`import`、`purge`，以及 plugin/marketplace 管理面 | 用户可从 shell 完成实际管理流程；副作用隔离、持久化回读与错误边界均覆盖 | 进行中：`doctor`、`auto-mode`、`import`、`auth` 本地管理面、`purge` 已完成真实二进制验收；`install/update` 与 plugin/marketplace 管理面未完成 |
 | P3 会话与后台 | name/resume/session-id/fork/rewind、worktree/tmux、后台 supervisor、agent view、attach/logs/stop/rm/respawn | 真会话创建、恢复、停止、重启、文件回滚与多任务状态一致；不以结构体或占位 UI 代替实现 | 未完成 |
 | P4 执行与配置 | structured stream、hooks、settings schema、权限/sandbox、tools/agents/tasks/teams | 原版兼容用例与真实工具链通过；安全拒绝与恢复行为逐项验证 | 未完成 |
 | P5 上下文与扩展 | compact/memory/API/provider、bundled skills、workflows/schedule/goal | 消除相关 no-op/stub，完成实际执行、持久化、错误恢复和 provider 适配用例 | 未完成 |
@@ -72,7 +72,7 @@ P0 与 P1 先完成；每批实现后完成相关验证并回写记录。发现�
 
 ## 下一项
 
-P1 参数/MCP 子阶段已完成真实二进制验证并提交；P2 的 `doctor`、`auto-mode`、`import` 契约和 `auth` 本地管理面也已完成。下一步在 P2 内优先推进 `install/update`、`purge`，随后补 plugin/marketplace 管理面。`auth login` 的真实 OAuth 写入、刷新与服务端撤销继续受 `OAUTH_CREDENTIAL_SIDE_EFFECTS_ENABLED` 门禁约束，不能用帮助/参数测试替代。P1 剩余值域、重复参数/配置优先级和真实运行期副作用继续保留。云端 GitHub Actions 仍受 PAT `workflow` scope 限制，模板保留但未启动；它不再是本机真实测试的前置。获得 release 产物后再开始原版/复刻版性能比较，当前没有性能提升数据。
+P1 参数/MCP 子阶段已完成真实二进制验证并提交；P2 的 `doctor`、`auto-mode`、`import` 契约、`auth` 本地管理面与 `purge` 也已完成（`purge` 删除项目目录 + `~/.claude.json` 条目，8 项真实二进制验收）。下一步在 P2 内优先推进 `install/update`，随后补 plugin/marketplace 管理面。`auth login` 的真实 OAuth 写入、刷新与服务端撤销继续受 `OAUTH_CREDENTIAL_SIDE_EFFECTS_ENABLED` 门禁约束，不能用帮助/参数测试替代。P1 剩余值域、重复参数/配置优先级和真实运行期副作用继续保留。云端 GitHub Actions 仍受 PAT `workflow` scope 限制，模板保留但未启动；它不再是本机真实测试的前置。获得 release 产物后再开始原版/复刻版性能比较，当前没有性能提升数据。
 
 ## 阶段提交约定（2026-11-25 更新）
 

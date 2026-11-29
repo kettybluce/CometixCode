@@ -163,6 +163,10 @@ mod tests {
             Ok(true)
         }
 
+        fn delete_for_logout(&self) -> anyhow::Result<bool> {
+            Ok(true)
+        }
+
         fn delete_mcp_oauth_credentials(&self) -> anyhow::Result<bool> {
             self.calls.lock().unwrap().mcp_delete += 1;
             Ok(true)
