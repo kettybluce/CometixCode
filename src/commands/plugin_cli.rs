@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::services::plugins::plugin_operations::{
     PluginOperationResult, assert_installable_scope, disable_all_plugins_op, disable_plugin_op,
-    enable_plugin_op,
+    enable_plugin_op, uninstall_plugin_op,
 };
 use crate::utils::plugins::schemas::PluginScope;
 
@@ -85,6 +85,23 @@ Options:
   -s, --scope <scope>  Installation scope: user, project, local (default:
                        auto-detect)";
 
+const UNINSTALL_HELP: &str = "Usage: cometix plugin uninstall|remove [options] <plugin>
+
+Uninstall an installed plugin
+
+Options:
+  -h, --help           Display help for command
+  --json               Print one machine-readable result line on stdout instead
+                       of the human message (same exit codes; not with --prune)
+  --keep-data          Preserve the plugin's persistent data directory
+                       (~/.claude/plugins/data/{id}/)
+  --prune              Also remove auto-installed dependencies that are no
+                       longer needed (requires -y in non-interactive contexts)
+  -s, --scope <scope>  Uninstall from scope: user, project, or local (default:
+                       \"user\")
+  -y, --yes            Skip the --prune confirmation prompt (required when stdin
+                       or stdout is not a TTY)";
+
 #[derive(Debug, Clone, PartialEq)]
 struct PluginRow {
     id: String,
@@ -126,6 +143,7 @@ pub fn maybe_run_plugin_cli(argv: &[String]) -> Option<i32> {
         Some("list") => Some(run_list(&rest[1..])),
         Some("enable") => Some(run_toggle("enable", &rest[1..])),
         Some("disable") => Some(run_toggle("disable", &rest[1..])),
+        Some("uninstall") | Some("remove") => Some(run_uninstall(&rest[1..])),
         _ => None,
     }
 }
@@ -227,6 +245,132 @@ fn run_toggle(kind: &str, args: &[String]) -> i32 {
         eprint!("{stderr}");
     }
     code
+}
+
+/// Maps to: CC `plugin uninstall|remove` CLI wrapper. Reuses the ported
+/// `uninstall_plugin_op`; owns argument parsing, runtime, and output contract.
+fn run_uninstall(args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!("{UNINSTALL_HELP}");
+        return 0;
+    }
+    let mut json = false;
+    let mut keep_data = false;
+    let mut prune = false;
+    let mut scope_arg: Option<String> = None;
+    let mut plugin: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--json" => json = true,
+            "--keep-data" => keep_data = true,
+            "--prune" => prune = true,
+            "-y" | "--yes" => {}
+            "-s" | "--scope" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => scope_arg = Some(value.clone()),
+                    None => {
+                        eprintln!("error: option '-s, --scope <scope>' argument missing");
+                        return 1;
+                    }
+                }
+            }
+            other if other.starts_with("--scope=") => {
+                scope_arg = Some(other["--scope=".len()..].to_string());
+            }
+            other if other.starts_with('-') => {
+                eprintln!("error: unknown option '{other}'");
+                return 1;
+            }
+            _ => {
+                if plugin.is_some() {
+                    eprintln!("error: too many arguments for 'plugin uninstall'. Expected 1 argument but got 2.");
+                    return 1;
+                }
+                plugin = Some(arg.clone());
+            }
+        }
+        index += 1;
+    }
+
+    let scope = match scope_arg.as_deref().map(assert_installable_scope).transpose() {
+        Ok(scope) => scope.unwrap_or(PluginScope::User),
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    let Some(plugin) = plugin.as_deref() else {
+        eprintln!("error: missing required argument 'plugin'");
+        return 1;
+    };
+    let result = match block_on(uninstall_plugin_op(plugin, scope, !keep_data)) {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+    let (stdout, stderr, code) =
+        uninstall_output(plugin, scope, keep_data, prune, &result, json);
+    if !stdout.is_empty() {
+        print!("{stdout}");
+    }
+    if !stderr.is_empty() {
+        eprint!("{stderr}");
+    }
+    code
+}
+
+/// Pure result → output mapping for `plugin uninstall`.
+fn uninstall_output(
+    input: &str,
+    requested_scope: PluginScope,
+    kept_data: bool,
+    prune: bool,
+    result: &PluginOperationResult,
+    json: bool,
+) -> (String, String, i32) {
+    if result.success {
+        let scope = result.scope.unwrap_or(requested_scope);
+        let scope_s = scope_str(scope);
+        if json {
+            let id = result.plugin_id.as_deref().unwrap_or(input).to_string();
+            let mut object = Map::new();
+            object.insert("command".to_string(), Value::String("uninstall".to_string()));
+            object.insert("outcome".to_string(), Value::String("ok".to_string()));
+            object.insert("plugin".to_string(), Value::String(id.clone()));
+            object.insert("pluginId".to_string(), Value::String(id));
+            object.insert("scope".to_string(), Value::String(scope_s.to_string()));
+            object.insert("keptData".to_string(), Value::Bool(kept_data));
+            object.insert("message".to_string(), Value::String(result.message.clone()));
+            let line = serde_json::to_string(&Value::Object(object)).unwrap_or_default();
+            (format!("{line}\n"), String::new(), 0)
+        } else {
+            let mut out = format!("√ {}\n", result.message);
+            if prune {
+                out.push_str(&format!(
+                    "Nothing to prune (no auto-installed plugins at {scope_s} scope).\n"
+                ));
+            }
+            (out, String::new(), 0)
+        }
+    } else {
+        let human = format!("× Failed to uninstall plugin \"{input}\": {}\n", result.message);
+        if json {
+            let mut object = Map::new();
+            object.insert("command".to_string(), Value::String("uninstall".to_string()));
+            object.insert("outcome".to_string(), Value::String("failed".to_string()));
+            object.insert("plugin".to_string(), Value::String(input.to_string()));
+            object.insert("message".to_string(), Value::String(result.message.clone()));
+            let line = serde_json::to_string(&Value::Object(object)).unwrap_or_default();
+            (format!("{line}\n"), human, 1)
+        } else {
+            (String::new(), human, 1)
+        }
+    }
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -696,5 +840,47 @@ mod tests {
         assert!(out.contains("\"outcome\":\"ok\""));
         assert!(out.contains("\"all\":true"));
         assert!(out.contains("\"message\":\"Disabled 2 plugins\""));
+    }
+
+    #[test]
+    fn uninstall_output_human_json_and_failure() {
+        let ok = ok_result(
+            "Successfully uninstalled plugin: demo (scope: user)",
+            "demo@market",
+            PluginScope::User,
+        );
+        let (out, err, code) =
+            uninstall_output("demo@market", PluginScope::User, false, false, &ok, false);
+        assert_eq!(out, "√ Successfully uninstalled plugin: demo (scope: user)\n");
+        assert_eq!(err, "");
+        assert_eq!(code, 0);
+
+        let (out, err, code) =
+            uninstall_output("demo@market", PluginScope::User, true, false, &ok, true);
+        assert_eq!(err, "");
+        assert_eq!(code, 0);
+        assert!(out.contains("\"command\":\"uninstall\""));
+        assert!(out.contains("\"outcome\":\"ok\""));
+        assert!(out.contains("\"keptData\":true"));
+        // Order: command < ... < keptData < message
+        assert!(out.find("\"command\"").unwrap() < out.find("\"keptData\"").unwrap());
+        assert!(out.find("\"keptData\"").unwrap() < out.find("\"message\"").unwrap());
+
+        // --prune appends the (empty) prune line to the human output.
+        let (out, _, _) =
+            uninstall_output("demo@market", PluginScope::User, false, true, &ok, false);
+        assert!(out.contains(
+            "Nothing to prune (no auto-installed plugins at user scope).\n"
+        ));
+
+        let fail = fail_result("Plugin \"nope@x\" not found in installed plugins");
+        let (out, err, code) =
+            uninstall_output("nope@x", PluginScope::User, false, false, &fail, false);
+        assert_eq!(out, "");
+        assert_eq!(
+            err,
+            "× Failed to uninstall plugin \"nope@x\": Plugin \"nope@x\" not found in installed plugins\n"
+        );
+        assert_eq!(code, 1);
     }
 }
