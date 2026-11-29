@@ -27,7 +27,7 @@
 |---|---|---|---|
 | P0 基线 | 保存原版 help、版本、最新 changelog、仓库指纹；建立 Rust 与 nextest 环境；检查合入版本 | 可定位的命令、退出码、测试报告与产物指纹；既有失败独立登记 | 已完成：原版参考、环境、合入检查、完整开发构建和真实测试证据已记录 |
 | P1 CLI 与 MCP | 关闭严格解析、值域、优先级、参数遗漏问题；补 `mcp serve`；回归新增 11 个参数、Desktop 导入、doctor | 正常、非法、缺参、重复参数、配置覆盖与实际二进制行为有证据；stdio MCP 有完整初始化/列工具/调用/退出测试 | 参数解析与 stdio MCP 已完成真实二进制验收；剩余值域、配置优先级和运行期副作用待继续 |
-| P2 本地管理命令 | `auth`、`auto-mode`、`install/update`、`import`、`purge`，以及 plugin/marketplace 管理面 | 用户可从 shell 完成实际管理流程；副作用隔离、持久化回读与错误边界均覆盖 | 进行中：`doctor`、`auto-mode`、`import`、`auth` 本地管理面、`purge`、`plugin list`、`plugin enable`、`plugin disable` 已完成真实二进制验收；`install/update`、plugin 其余子命令（install/details/validate 等）与 marketplace 管理面未完成 |
+| P2 本地管理命令 | `auth`、`auto-mode`、`install/update`、`import`、`purge`，以及 plugin/marketplace 管理面 | 用户可从 shell 完成实际管理流程；副作用隔离、持久化回读与错误边界均覆盖 | 进行中：`doctor`、`auto-mode`、`import`、`auth` 本地管理面、`purge`、`plugin list`、`plugin enable`、`plugin disable`、`plugin uninstall`、`plugin init`、`plugin prune`、`plugin tag` 已完成真实二进制验收；`install/update`、plugin 其余子命令（install/details/validate 等）与 marketplace 管理面未完成 |
 | P3 会话与后台 | name/resume/session-id/fork/rewind、worktree/tmux、后台 supervisor、agent view、attach/logs/stop/rm/respawn | 真会话创建、恢复、停止、重启、文件回滚与多任务状态一致；不以结构体或占位 UI 代替实现 | 未完成 |
 | P4 执行与配置 | structured stream、hooks、settings schema、权限/sandbox、tools/agents/tasks/teams | 原版兼容用例与真实工具链通过；安全拒绝与恢复行为逐项验证 | 未完成 |
 | P5 上下文与扩展 | compact/memory/API/provider、bundled skills、workflows/schedule/goal | 消除相关 no-op/stub，完成实际执行、持久化、错误恢复和 provider 适配用例 | 未完成 |
