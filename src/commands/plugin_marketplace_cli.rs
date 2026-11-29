@@ -480,6 +480,19 @@ fn load_entries() -> Vec<(String, Value)> {
     entries
 }
 
+fn quote_if_needed(value: &str) -> String {
+    // 2.1.332 wraps the displayed path/repo in typographic quotes when it
+    // contains whitespace or any non-ASCII character.
+    if value
+        .chars()
+        .any(|c| c.is_whitespace() || !c.is_ascii())
+    {
+        format!("\u{201c}{value}\u{201d}")
+    } else {
+        value.to_string()
+    }
+}
+
 fn human_source(entry: &Value) -> String {
     let source = entry.get("source");
     let kind = source
@@ -489,17 +502,21 @@ fn human_source(entry: &Value) -> String {
     match kind {
         "directory" => format!(
             "Folder ({})",
-            source
-                .and_then(|s| s.get("path"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
+            quote_if_needed(
+                source
+                    .and_then(|s| s.get("path"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+            )
         ),
         "github" => format!(
             "GitHub ({})",
-            source
-                .and_then(|s| s.get("repo"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
+            quote_if_needed(
+                source
+                    .and_then(|s| s.get("repo"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+            )
         ),
         other => other.to_string(),
     }
@@ -601,8 +618,21 @@ mod tests {
     }
 
     #[test]
-    fn empty_json_is_empty_array() {
-        assert_eq!(render_json(&[]), "[]");
+    fn human_source_quotes_whitespace_or_non_ascii() {
+        let mk = |p: &str| serde_json::json!({"source": {"source": "directory", "path": p}});
+        assert_eq!(human_source(&mk("C:/src/dirmkt")), "Folder (C:/src/dirmkt)");
+        assert_eq!(
+            human_source(&mk("C:/with space")),
+            "Folder (\u{201c}C:/with space\u{201d})"
+        );
+        assert_eq!(
+            human_source(&mk("C:/市场")),
+            "Folder (\u{201c}C:/市场\u{201d})"
+        );
+    }
+
+    #[test]
+    fn empty_json_is_empty_array() {        assert_eq!(render_json(&[]), "[]");
         // Text still shows the built-in entry.
         assert!(render_text(&[]).contains("anthropic-plugin-directory"));
     }
