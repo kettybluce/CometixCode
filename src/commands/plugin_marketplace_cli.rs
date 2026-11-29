@@ -8,6 +8,11 @@
 
 use serde_json::{Map, Value};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use crate::utils::plugins::marketplace_manager::{
+    MarketplaceProgressCallback, refresh_marketplace,
+};
 
 const MARKETPLACE_HELP: &str = "Usage: cometix plugin marketplace [options] [command]
 
@@ -43,7 +48,128 @@ pub fn run_plugin_marketplace(args: &[String]) -> Option<i32> {
         Some("list") => Some(run_list(&args[1..])),
         Some("remove") | Some("rm") => Some(run_remove(&args[1..])),
         Some("add") => Some(run_add(&args[1..])),
+        Some("update") => Some(run_update(&args[1..])),
         _ => None,
+    }
+}
+
+/// Maps to: CC `plugin marketplace update [name]`. Reuses
+/// `refresh_marketplace`; directory/file sources refresh locally, network
+/// sources need the network. Without a name, updates every configured
+/// marketplace (built-in Anthropic Directory is skipped).
+fn run_update(args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!(
+            "Usage: cometix plugin marketplace update [options] [name]\n\nUpdate marketplace(s) from their source - updates all if no name specified\n\nOptions:\n  -h, --help  Display help for command\n  --json      With a marketplace name: print one machine-readable result line as\n              the last line on stdout (same exit codes)"
+        );
+        return 0;
+    }
+    let mut json = false;
+    let mut name: Option<String> = None;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            other if other.starts_with('-') => {
+                eprintln!("error: unknown option '{other}'");
+                return 1;
+            }
+            _ => {
+                if name.is_some() {
+                    eprintln!("error: too many arguments for 'plugin marketplace update'. Expected 1 argument but got 2.");
+                    return 1;
+                }
+                name = Some(arg.clone());
+            }
+        }
+    }
+    if json && name.is_none() {
+        eprintln!(
+            "× --json needs a marketplace name, for example: cometix plugin marketplace update <name> --json"
+        );
+        return 1;
+    }
+
+    let entries = load_entries();
+    let names: Vec<String> = entries.iter().map(|(name, _)| name.clone()).collect();
+    let mut available = names.clone();
+    if !available.iter().any(|n| n == BUILTIN_DIRECTORY) {
+        available.push(BUILTIN_DIRECTORY.to_string());
+    }
+
+    let Some(name) = name else {
+        // Update every configured marketplace.
+        print!("Updating marketplaces...");
+        println!(
+            "Anthropic Directory (built in) could not be refreshed and was skipped (see --debug)"
+        );
+        let mut count = 0usize;
+        for entry in &names {
+            if block_on(refresh_marketplace(entry, None, false)).is_ok() {
+                count += 1;
+            }
+        }
+        let noun = if count == 1 { "marketplace" } else { "marketplaces" };
+        println!("√ Successfully updated {count} {noun}");
+        return 0;
+    };
+
+    if !json {
+        print!("Updating marketplace: {name}...");
+    }
+    let exists = names.iter().any(|n| n == &name) || name == BUILTIN_DIRECTORY;
+    if !exists {
+        if !json {
+            println!();
+        }
+        eprintln!(
+            "× Failed to update marketplace(s): Marketplace '{name}' not found. Available marketplaces: {}",
+            available.join(", ")
+        );
+        return 1;
+    }
+
+    let messages: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let messages_cb = messages.clone();
+    let closure = move |message: &str| -> anyhow::Result<()> {
+        if !json {
+            print!("{message}\n");
+        }
+        messages_cb.lock().unwrap().push(message.to_string());
+        Ok(())
+    };
+    let callback: &MarketplaceProgressCallback<'_> = &closure;
+    match block_on(refresh_marketplace(&name, Some(callback), false)) {
+        Ok(()) => {
+            let success = format!("Successfully updated marketplace: {name}");
+            if json {
+                let progress = messages.lock().unwrap().join("\n");
+                let message = if progress.is_empty() {
+                    success
+                } else {
+                    format!("{progress}\n{success}")
+                };
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({
+                        "command": "marketplace-update",
+                        "outcome": "ok",
+                        "marketplace": name,
+                        "message": message,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("√ {success}");
+            }
+            0
+        }
+        Err(error) => {
+            if !json {
+                println!();
+            }
+            eprintln!("× Failed to update marketplace(s): {error}");
+            1
+        }
     }
 }
 

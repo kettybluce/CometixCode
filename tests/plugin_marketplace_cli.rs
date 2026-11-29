@@ -235,3 +235,56 @@ fn marketplace_add_errors() {
     assert!(!no_arg.status.success());
     assert_eq!(stderr(&no_arg).trim(), "error: missing required argument 'source'");
 }
+
+#[test]
+fn marketplace_update_all_and_one_and_json() {
+    let f = Fixture::new();
+    let s1 = f.add_src("m1");
+    assert!(f.run(&["plugin", "marketplace", "add", &s1.to_string_lossy()]).status.success());
+    let s2 = f.add_src("m2");
+    assert!(f.run(&["plugin", "marketplace", "add", &s2.to_string_lossy()]).status.success());
+
+    let all = f.run(&["plugin", "marketplace", "update"]);
+    assert!(all.status.success(), "stderr={}", stderr(&all));
+    let t = stdout(&all);
+    assert!(t.starts_with("Updating marketplaces..."), "out={t}");
+    assert!(t.contains("Anthropic Directory (built in) could not be refreshed and was skipped"));
+    assert!(t.contains("√ Successfully updated 2 marketplaces"), "out={t}");
+
+    let one = f.run(&["plugin", "marketplace", "update", "m1"]);
+    assert!(one.status.success(), "stderr={}", stderr(&one));
+    let t = stdout(&one);
+    assert!(t.contains("Updating marketplace: m1..."), "out={t}");
+    assert!(t.contains("Validating local marketplace"));
+    assert!(t.contains("√ Successfully updated marketplace: m1"));
+
+    let js = f.run(&["plugin", "marketplace", "update", "m1", "--json"]);
+    assert!(js.status.success(), "stderr={}", stderr(&js));
+    let v: Value = serde_json::from_slice(&js.stdout).unwrap();
+    assert_eq!(v["command"], "marketplace-update");
+    assert_eq!(v["outcome"], "ok");
+    assert_eq!(v["marketplace"], "m1");
+    let msg = v["message"].as_str().unwrap();
+    assert!(msg.contains("Validating local marketplace"), "msg={msg}");
+    assert!(msg.contains("Successfully updated marketplace: m1"));
+}
+
+#[test]
+fn marketplace_update_missing_and_json_without_name() {
+    let f = Fixture::new();
+    let missing = f.run(&["plugin", "marketplace", "update", "nope"]);
+    assert!(!missing.status.success());
+    assert!(
+        stderr(&missing).contains("× Failed to update marketplace(s): Marketplace 'nope' not found. Available marketplaces:"),
+        "stderr={}",
+        stderr(&missing)
+    );
+
+    let json_no_name = f.run(&["plugin", "marketplace", "update", "--json"]);
+    assert!(!json_no_name.status.success());
+    assert!(
+        stderr(&json_no_name).contains("--json needs a marketplace name"),
+        "stderr={}",
+        stderr(&json_no_name)
+    );
+}
