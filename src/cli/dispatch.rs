@@ -63,6 +63,38 @@ pub fn apply_live_env_side_effects(config: &CliConfig) {
             Err(_) => {} // Dispatch validates before any side effects.
         }
     }
+    // `--channels` / `--dangerously-load-development-channels` register this
+    // session's channel allowlist. Space-separated tokens; `name@marketplace`
+    // is a plugin channel, anything else is an MCP server channel. Development
+    // channels carry `dev: true` and set the session dev-channel flag.
+    if !config.channels.is_empty() || !config.dangerously_load_development_channels.is_empty() {
+        let mut entries = Vec::new();
+        for token in &config.channels {
+            entries.push(channel_entry_from_token(token, false));
+        }
+        for token in &config.dangerously_load_development_channels {
+            entries.push(channel_entry_from_token(token, true));
+        }
+        crate::bootstrap::state::set_allowed_channels(entries);
+        if !config.dangerously_load_development_channels.is_empty() {
+            crate::bootstrap::state::set_has_dev_channels(true);
+        }
+    }
+}
+
+/// Classify a `--channels` token into a channel allowlist entry.
+fn channel_entry_from_token(
+    token: &str,
+    dev: bool,
+) -> crate::bootstrap::state::ChannelEntry {
+    use crate::bootstrap::state::ChannelEntry;
+    if let Some((name, marketplace)) = token.split_once('@')
+        && !name.is_empty()
+        && !marketplace.is_empty()
+    {
+        return ChannelEntry::plugin(name.to_string(), marketplace.to_string(), dev);
+    }
+    ChannelEntry::server(token.to_string(), dev)
 }
 
 /// Short-circuit Unimplemented reasons to stderr; returns exit code `1`.
@@ -188,6 +220,43 @@ mod tests {
         std::iter::once("cometix".to_string())
             .chain(args.iter().map(|a| (*a).to_string()))
             .collect()
+    }
+
+    #[test]
+    fn dispatch_channels_sets_allowed_channel_state() {
+        use crate::bootstrap::state::ChannelEntry;
+        let _lock = TEST_ENV_LOCK.lock().unwrap();
+        crate::bootstrap::state::set_allowed_channels(Vec::new());
+        crate::bootstrap::state::set_has_dev_channels(false);
+        let c = parse_cli_config(&argv(&["--channels", "demo@market", "srv"]));
+        assert_eq!(dispatch(&c), None);
+        let entries = crate::bootstrap::state::get_allowed_channels();
+        assert_eq!(
+            entries,
+            vec![
+                ChannelEntry::plugin("demo", "market", false),
+                ChannelEntry::server("srv", false),
+            ]
+        );
+        assert!(!crate::bootstrap::state::get_has_dev_channels());
+        crate::bootstrap::state::set_allowed_channels(Vec::new());
+    }
+
+    #[test]
+    fn dispatch_dev_channels_marks_dev_and_sets_flag() {
+        use crate::bootstrap::state::ChannelEntry;
+        let _lock = TEST_ENV_LOCK.lock().unwrap();
+        crate::bootstrap::state::set_allowed_channels(Vec::new());
+        crate::bootstrap::state::set_has_dev_channels(false);
+        let c = parse_cli_config(&argv(&["--dangerously-load-development-channels", "demo@market"]));
+        assert_eq!(dispatch(&c), None);
+        assert_eq!(
+            crate::bootstrap::state::get_allowed_channels(),
+            vec![ChannelEntry::plugin("demo", "market", true)]
+        );
+        assert!(crate::bootstrap::state::get_has_dev_channels());
+        crate::bootstrap::state::set_allowed_channels(Vec::new());
+        crate::bootstrap::state::set_has_dev_channels(false);
     }
 
     #[test]

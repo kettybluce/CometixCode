@@ -116,6 +116,10 @@ pub struct CliConfig {
     pub mcp_config: Vec<String>,
     pub mcp_debug: bool,
     pub strict_mcp_config: bool,
+    /// Maps to CC `--channels <servers...>` (space-separated server names).
+    pub channels: Vec<String>,
+    /// Maps to CC `--dangerously-load-development-channels <servers...>`.
+    pub dangerously_load_development_channels: Vec<String>,
 
     // --- Settings / dirs / agents / plugins ---
     /// Comma-separated `user,project,local` source allowlist.

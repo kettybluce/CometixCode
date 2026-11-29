@@ -503,6 +503,22 @@ pub fn parse_cli_config(argv: &[String]) -> CliConfig {
                         .extend(take_required_values(&args, &mut index));
                 }
             }
+            other if matches_value_option(other, "--dangerously-load-development-channels") => {
+                if let Some(value) = strip_eq("--dangerously-load-development-channels", other) {
+                    config.dangerously_load_development_channels.push(value);
+                } else {
+                    config
+                        .dangerously_load_development_channels
+                        .extend(take_required_values(&args, &mut index));
+                }
+            }
+            other if matches_value_option(other, "--channels") => {
+                if let Some(value) = strip_eq("--channels", other) {
+                    config.channels.push(value);
+                } else {
+                    config.channels.extend(take_required_values(&args, &mut index));
+                }
+            }
             other if matches_value_option(other, "--setting-sources") => {
                 config.setting_sources =
                     strip_eq("--setting-sources", other).or_else(|| take_value(&args, &mut index));
@@ -871,6 +887,23 @@ mod tests {
 
         let none = parse_cli_config(&argv(&["--permission-prompts=none"]));
         assert_eq!(none.permission_prompts.as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn parse_channels_and_dev_channels_variadic() {
+        let c = parse_cli_config(&argv(&["--channels", "srv1", "demo@market", "--brief"]));
+        assert_eq!(c.channels, vec!["srv1".to_string(), "demo@market".to_string()]);
+        assert!(c.brief);
+        assert!(c.unimplemented_reasons().is_empty());
+
+        let d = parse_cli_config(&argv(&["--dangerously-load-development-channels", "x", "y"]));
+        assert_eq!(
+            d.dangerously_load_development_channels,
+            vec!["x".to_string(), "y".to_string()]
+        );
+
+        let e = parse_cli_config(&argv(&["--channels=srv"]));
+        assert_eq!(e.channels, vec!["srv".to_string()]);
     }
 
     #[test]

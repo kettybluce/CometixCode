@@ -91,10 +91,10 @@
 | `--ax-screen-reader` | 无边框、无动画的屏幕阅读器输出 | 已实现：解析后在 dispatch 设置 `CLAUDE_CODE_ACCESSIBILITY=1`，复用既有 TextInput 无障碍渲染门禁。有 parser 与 dispatch 单测；完整扁平化/去动画渲染仍由现有 accessibility 渲染路径承担，未做像素级验收 |
 | `--betas <betas...>` | API key 请求 beta headers | 已实现：variadic 解析（含 `--betas=` 形式）→ `ANTHROPIC_BETAS` 逗号拼接 + 缓存失效；`utils/betas.rs` 的 `get_all_model_betas` 已读取该变量。有 parser 与 dispatch 测试；真实 API 请求头未在本机抓包验收 |
 | `--brief` | 启用 SendUserMessage/brief 能力 | 已实现：解析 `--brief` 后在 dispatch 设置 `CLAUDE_CODE_BRIEF=1` 并直接置位 `USER_MSG_OPT_IN`，复用既有 BriefTool/brief system prompt 能力。有 parser 与 dispatch 单测 |
-| `--channels <plugin:...>` | 监听 MCP channel notifications | 缺失/关闭 |
+| `--channels <plugin:...>` | 监听 MCP channel notifications | 已实现（CLI 接入）：解析 `--channels`/`--channels=` 变长（空格分隔），token 含 `@` 归为 plugin 条目（name@marketplace）、否则为 server 条目，写入 `bootstrap::state::set_allowed_channels`。有 parser 与 dispatch 状态单测。运行期 channel 通知注册消费待核 |
 | `--cloud [description\|session_id\|url]` | 创建或继续 cloud session | 缺失 |
 | `--correlation-id <id>` | SDK/宿主关联标识 | 缺失 |
-| `--dangerously-load-development-channels` | 开发 channel 调试开关 | 缺失/内部 |
+| `--dangerously-load-development-channels` | 开发 channel 调试开关 | 部分实现（CLI 接入）：解析变长 token，写入 dev=true 的 channel 条目并置位 `set_has_dev_channels(true)`；运行期 dev-channel 交互式确认/org 策略门禁待核 |
 | `--desktop` | 转到 Claude Desktop | 缺失 |
 | `--enable-auto-mode` | 启用 auto mode | 已实现：解析后在 dispatch 置位 `auto_mode_state` 的 CLI opt-in flag，`has_auto_mode_opt_in_any_source()` 与权限启动流程读取该 flag；feature gate 仍决定是否真正可用。有 parser 与 dispatch 单测 |
 | `--environment <id>` | 在 self-hosted cloud environment 创建会话 | 缺失 |
