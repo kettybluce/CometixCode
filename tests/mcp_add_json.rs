@@ -952,11 +952,10 @@ fn mcp_list_reports_health_and_pending_project_servers_without_secrets() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "stdout={stdout}\nstderr={stderr}");
-    assert!(stdout.contains("broken (user) - failed"), "stdout={stdout}");
-    assert!(
-        stdout.contains("pending-docs (project) - pending approval"),
-        "stdout={stdout}"
-    );
+    assert!(stdout.contains("broken: /bin/sh"), "stdout={stdout}");
+    assert!(stdout.contains("× Failed to connect"), "stdout={stdout}");
+    assert!(stdout.contains("pending-docs:"), "stdout={stdout}");
+    assert!(stdout.contains("Pending approval"), "stdout={stdout}");
     assert!(!stdout.contains(secret));
     assert!(!stdout.contains("project-secret"));
     assert!(!stderr.contains(secret));

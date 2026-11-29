@@ -700,43 +700,80 @@ fn run_mcp_list_cli(args: &[String]) -> anyhow::Result<()> {
     let results = runtime.block_on(async {
         futures::future::join_all(rows.iter().map(|row| async move {
             if let Some(state) = row.state {
-                return (row.name.clone(), row.config.scope, state);
+                return (row.name.clone(), row.config.clone(), state, None);
             }
             let connection =
                 crate::services::mcp::client::connect_to_server(&row.name, &row.config).await;
-            let state = match &connection {
-                crate::services::mcp::types::McpServerConnection::Connected(_) => {
-                    McpListState::Connected
+            let (state, error) = match &connection {
+                crate::services::mcp::types::McpServerConnection::Connected(connected) => {
+                    crate::services::mcp::client::cleanup_connection(&connected.client);
+                    (McpListState::Connected, None)
                 }
-                crate::services::mcp::types::McpServerConnection::Failed(_) => McpListState::Failed,
+                crate::services::mcp::types::McpServerConnection::Failed(failed) => (
+                    McpListState::Failed,
+                    failed
+                        .error
+                        .as_deref()
+                        .map(|error| redact_mcp_issue(error, &row.config)),
+                ),
                 crate::services::mcp::types::McpServerConnection::NeedsAuth(_) => {
-                    McpListState::NeedsAuth
+                    (McpListState::NeedsAuth, None)
                 }
                 crate::services::mcp::types::McpServerConnection::Pending(_) => {
-                    McpListState::Pending
+                    (McpListState::Pending, None)
                 }
                 crate::services::mcp::types::McpServerConnection::Disabled(_) => {
-                    McpListState::Disabled
+                    (McpListState::Disabled, None)
                 }
             };
-            if let crate::services::mcp::types::McpServerConnection::Connected(connected) =
-                &connection
-            {
-                crate::services::mcp::client::cleanup_connection(&connected.client);
-            }
-            (row.name.clone(), row.config.scope, state)
+            (row.name.clone(), row.config.clone(), state, error)
         }))
         .await
     });
 
-    for (name, scope, state) in results {
-        println!("{name} ({}) - {}", scope.as_str(), state.as_str());
+    for (name, config, state, error) in results {
+        let target = match config.transport {
+            crate::services::mcp::types::Transport::Stdio => {
+                let command = config.command.as_deref().unwrap_or("");
+                let args = config.args.join(" ");
+                if args.is_empty() {
+                    command.to_string()
+                } else {
+                    format!("{command} {args}")
+                }
+            }
+            _ => redact_list_url(config.url.as_deref().unwrap_or("")),
+        };
+        let mut line = format!("{name}: {target} - {}", state.as_get_status());
+        if matches!(state, McpListState::Failed)
+            && let Some(error) = error
+        {
+            line.push_str(&format!(" \u{2014} {error}"));
+        }
+        println!("{line}");
     }
     Ok(())
 }
 
-fn run_mcp_add_json_cli(args: &[String]) -> anyhow::Result<(String, &'static str)> {
-    let mut scope = crate::services::mcp::types::ConfigScope::Local;
+/// Redact credentials/query from an MCP server URL for `mcp list` display.
+fn redact_list_url(url: &str) -> String {
+    if url.is_empty() {
+        return String::new();
+    }
+    let without_query = url.split(['?', '#']).next().unwrap_or(url);
+    if let Some(idx) = without_query.find("://") {
+        let (scheme, rest) = without_query.split_at(idx + 3);
+        let host = match rest.find('@') {
+            Some(at) => &rest[at + 1..],
+            None => rest,
+        };
+        format!("{scheme}{host}")
+    } else {
+        without_query.to_string()
+    }
+}
+
+fn run_mcp_add_json_cli(args: &[String]) -> anyhow::Result<(String, &'static str)> {    let mut scope = crate::services::mcp::types::ConfigScope::Local;
     let mut positional = Vec::new();
     let mut index = 0;
 
