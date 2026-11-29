@@ -176,3 +176,48 @@ fn plugin_list_data_size_only_with_json() {
     assert!(text.status.success());
     assert!(!stdout(&text).contains("dataDirSize"));
 }
+
+#[test]
+fn plugin_list_available_envelope() {
+    let f = Fixture::new();
+    // A local directory marketplace that lists one plugin.
+    let src = f.root.join("mkt-src");
+    fs::create_dir_all(src.join(".claude-plugin")).unwrap();
+    fs::write(
+        src.join(".claude-plugin").join("marketplace.json"),
+        serde_json::to_vec(&json!({
+            "name": "mymkt",
+            "owner": {"name": "me"},
+            "plugins": [{"name": "foo", "source": "./foo", "description": "Foo plugin"}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let km = json!({
+        "mymkt": {
+            "source": {"source": "directory", "path": src.to_string_lossy()},
+            "installLocation": src.to_string_lossy(),
+            "lastUpdated": "2026-01-01T00:00:00.000Z"
+        }
+    });
+    fs::write(
+        f.home.join("plugins").join("known_marketplaces.json"),
+        serde_json::to_vec_pretty(&km).unwrap(),
+    )
+    .unwrap();
+
+    let out = f.run(&["plugin", "list", "--json", "--available"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(v["installed"].as_array().unwrap().is_empty());
+    let a = v["available"].as_array().unwrap();
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0]["pluginId"], "foo@mymkt");
+    assert_eq!(a[0]["name"], "foo");
+    assert_eq!(a[0]["marketplaceName"], "mymkt");
+    assert_eq!(a[0]["source"], "./foo");
+
+    // Without --available the JSON stays a bare array.
+    let bare = f.run(&["plugin", "list", "--json"]);
+    assert!(serde_json::from_slice::<Value>(&bare.stdout).unwrap().is_array());
+}

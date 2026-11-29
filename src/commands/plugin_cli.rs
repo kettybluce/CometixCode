@@ -523,6 +523,7 @@ fn run_list(args: &[String]) -> i32 {
     let mut json = false;
     let mut data_size_requested = false;
     let mut data_size_filter: Option<String> = None;
+    let mut available_requested = false;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
@@ -532,9 +533,9 @@ fn run_list(args: &[String]) -> i32 {
                 return 0;
             }
             "--json" => json = true,
-            // `--available` needs the marketplace catalog — a later slice; it
-            // has no effect on the base listing.
-            "--available" => {}
+            // `--available` only changes `--json` (the `{installed, available}`
+            // envelope); without `--json` it is ignored.
+            "--available" => available_requested = true,
             "--data-size" => {
                 data_size_requested = true;
                 if let Some(next) = args.get(index + 1).filter(|next| !next.starts_with('-')) {
@@ -575,7 +576,15 @@ fn run_list(args: &[String]) -> i32 {
     };
 
     if json {
-        println!("{}", render_json(&rows, data_sizes.as_ref()));
+        if available_requested {
+            let available = block_on(collect_available());
+            println!(
+                "{}",
+                render_available(&rows, data_sizes.as_ref(), &available)
+            );
+        } else {
+            println!("{}", render_json(&rows, data_sizes.as_ref()));
+        }
     } else {
         print!("{}", render_text(&rows));
     }
@@ -705,53 +714,119 @@ fn render_text(rows: &[PluginRow]) -> String {
     out
 }
 
+fn row_to_value(
+    row: &PluginRow,
+    data_sizes: Option<&std::collections::HashMap<String, crate::utils::plugins::plugin_directories::PluginDataDirSize>>,
+) -> Value {
+    // `preserve_order` keeps insertion order in the serialized object.
+    let mut object = Map::new();
+    object.insert("id".to_string(), Value::String(row.id.clone()));
+    object.insert("version".to_string(), Value::String(row.version.clone()));
+    object.insert("scope".to_string(), Value::String(row.scope.clone()));
+    object.insert("enabled".to_string(), Value::Bool(row.enabled));
+    object.insert(
+        "installPath".to_string(),
+        Value::String(row.install_path.clone()),
+    );
+    if let Some(installed_at) = &row.installed_at {
+        object.insert(
+            "installedAt".to_string(),
+            Value::String(installed_at.clone()),
+        );
+    }
+    if !row.errors.is_empty() {
+        object.insert(
+            "errors".to_string(),
+            Value::Array(row.errors.iter().cloned().map(Value::String).collect()),
+        );
+    }
+    if !row.error_details.is_empty() {
+        object.insert(
+            "errorDetails".to_string(),
+            Value::Array(row.error_details.clone()),
+        );
+    }
+    object.insert(
+        "projectEnabled".to_string(),
+        Value::Bool(row.project_enabled),
+    );
+    if let Some(size) = data_sizes.and_then(|sizes| sizes.get(&row.id)) {
+        let mut data_size = Map::new();
+        data_size.insert("bytes".to_string(), Value::Number(size.bytes.into()));
+        data_size.insert("human".to_string(), Value::String(size.human.clone()));
+        object.insert("dataDirSize".to_string(), Value::Object(data_size));
+    }
+    Value::Object(object)
+}
+
 fn render_json(
     rows: &[PluginRow],
     data_sizes: Option<&std::collections::HashMap<String, crate::utils::plugins::plugin_directories::PluginDataDirSize>>,
 ) -> String {
-    let mut array = Vec::with_capacity(rows.len());
-    for row in rows {
-        // `preserve_order` keeps insertion order in the serialized object.
-        let mut object = Map::new();
-        object.insert("id".to_string(), Value::String(row.id.clone()));
-        object.insert("version".to_string(), Value::String(row.version.clone()));
-        object.insert("scope".to_string(), Value::String(row.scope.clone()));
-        object.insert("enabled".to_string(), Value::Bool(row.enabled));
-        object.insert(
-            "installPath".to_string(),
-            Value::String(row.install_path.clone()),
-        );
-        if let Some(installed_at) = &row.installed_at {
-            object.insert(
-                "installedAt".to_string(),
-                Value::String(installed_at.clone()),
-            );
-        }
-        if !row.errors.is_empty() {
-            object.insert(
-                "errors".to_string(),
-                Value::Array(row.errors.iter().cloned().map(Value::String).collect()),
-            );
-        }
-        if !row.error_details.is_empty() {
-            object.insert(
-                "errorDetails".to_string(),
-                Value::Array(row.error_details.clone()),
-            );
-        }
-        object.insert(
-            "projectEnabled".to_string(),
-            Value::Bool(row.project_enabled),
-        );
-        if let Some(size) = data_sizes.and_then(|sizes| sizes.get(&row.id)) {
-            let mut data_size = Map::new();
-            data_size.insert("bytes".to_string(), Value::Number(size.bytes.into()));
-            data_size.insert("human".to_string(), Value::String(size.human.clone()));
-            object.insert("dataDirSize".to_string(), Value::Object(data_size));
-        }
-        array.push(Value::Object(object));
-    }
+    let array: Vec<Value> = rows
+        .iter()
+        .map(|row| row_to_value(row, data_sizes))
+        .collect();
     serde_json::to_string_pretty(&Value::Array(array)).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// The `--json --available` envelope: `{installed, available}`.
+fn render_available(
+    rows: &[PluginRow],
+    data_sizes: Option<&std::collections::HashMap<String, crate::utils::plugins::plugin_directories::PluginDataDirSize>>,
+    available: &[Value],
+) -> String {
+    let installed: Vec<Value> = rows
+        .iter()
+        .map(|row| row_to_value(row, data_sizes))
+        .collect();
+    let mut object = Map::new();
+    object.insert("installed".to_string(), Value::Array(installed));
+    object.insert("available".to_string(), Value::Array(available.to_vec()));
+    serde_json::to_string_pretty(&Value::Object(object)).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Available plugins across configured marketplaces (from each marketplace's
+/// catalog). Only directory/local marketplaces are fully exercised locally.
+async fn collect_available() -> Vec<Value> {
+    let mut names: Vec<String> = known_marketplace_names().into_iter().collect();
+    names.sort();
+    let mut out = Vec::new();
+    for marketplace in &names {
+        let Ok(data) =
+            crate::utils::plugins::marketplace_manager::get_marketplace(marketplace.as_str()).await
+        else {
+            continue;
+        };
+        let Some(plugins) = data.get("plugins").and_then(Value::as_array) else {
+            continue;
+        };
+        for plugin in plugins {
+            let name = plugin
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let mut object = Map::new();
+            object.insert(
+                "pluginId".to_string(),
+                Value::String(format!("{name}@{marketplace}")),
+            );
+            object.insert("name".to_string(), Value::String(name.clone()));
+            if let Some(description) = plugin.get("description") {
+                object.insert("description".to_string(), description.clone());
+            }
+            object.insert(
+                "marketplaceName".to_string(),
+                Value::String(marketplace.clone()),
+            );
+            if let Some(source) = plugin.get("source") {
+                object.insert("source".to_string(), source.clone());
+            }
+            out.push(Value::Object(object));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -912,6 +987,23 @@ mod tests {
         assert!(out.contains("\"outcome\":\"ok\""));
         assert!(out.contains("\"all\":true"));
         assert!(out.contains("\"message\":\"Disabled 2 plugins\""));
+    }
+
+    #[test]
+    fn available_envelope_has_installed_and_available() {
+        let rows: Vec<PluginRow> = Vec::new();
+        let avail = vec![serde_json::json!({
+            "pluginId": "foo@mymkt",
+            "name": "foo",
+            "description": "Foo plugin",
+            "marketplaceName": "mymkt",
+            "source": "./foo"
+        })];
+        let rendered = render_available(&rows, None, &avail);
+        let v: Value = serde_json::from_str(&rendered).unwrap();
+        assert!(v["installed"].as_array().unwrap().is_empty());
+        assert_eq!(v["available"].as_array().unwrap().len(), 1);
+        assert_eq!(v["available"][0]["pluginId"], "foo@mymkt");
     }
 
     #[test]
