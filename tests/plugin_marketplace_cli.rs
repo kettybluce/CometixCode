@@ -1,0 +1,112 @@
+//! Real-binary acceptance tests for `cometix plugin marketplace list`.
+
+use serde_json::{Value, json};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+struct Fixture {
+    root: PathBuf,
+    home: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("cometix-mkt-list-{}", uuid::Uuid::new_v4()));
+        let home = root.join("config");
+        fs::create_dir_all(home.join("plugins")).unwrap();
+        Self { root, home }
+    }
+
+    fn seed(&self) {
+        let value = json!({
+            "mymkt": {"source":{"source":"github","repo":"owner/repo"},"installLocation":"C:/cache/mymkt","lastUpdated":"2026-01-01T00:00:00.000Z"},
+            "dirmkt": {"source":{"source":"directory","path":"C:/src/dirmkt"},"installLocation":"C:/src/dirmkt","lastUpdated":"2026-02-02T00:00:00.000Z"}
+        });
+        fs::write(
+            self.home.join("plugins").join("known_marketplaces.json"),
+            serde_json::to_vec_pretty(&value).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_cometix"))
+            .args(args)
+            .current_dir(&self.root)
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env("CLAUDE_CONFIG_DIR", &self.home)
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            .env("DISABLE_TELEMETRY", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn marketplace_list_text_has_builtin_and_configured() {
+    let f = Fixture::new();
+    f.seed();
+    let out = f.run(&["plugin", "marketplace", "list"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.starts_with("Configured marketplaces:\n\n"));
+    assert!(text.contains("  > anthropic-plugin-directory\n    Source: Built in (Anthropic Directory)\n"));
+    assert!(text.contains("  > dirmkt\n    Source: Folder (C:/src/dirmkt)\n"));
+    assert!(text.contains("  > mymkt\n    Source: GitHub (owner/repo)\n"));
+}
+
+#[test]
+fn marketplace_list_json_lists_only_configured() {
+    let f = Fixture::new();
+    f.seed();
+    let out = f.run(&["plugin", "marketplace", "list", "--json"]);
+    assert!(out.status.success());
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let arr = v.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["name"], "dirmkt");
+    assert_eq!(arr[0]["source"], "directory");
+    assert_eq!(arr[0]["path"], "C:/src/dirmkt");
+    assert_eq!(arr[1]["name"], "mymkt");
+    assert_eq!(arr[1]["source"], "github");
+    assert_eq!(arr[1]["repo"], "owner/repo");
+}
+
+#[test]
+fn marketplace_list_empty() {
+    let f = Fixture::new();
+    let text = f.run(&["plugin", "marketplace", "list"]);
+    assert!(text.status.success());
+    assert!(stdout(&text).contains("anthropic-plugin-directory"));
+
+    let json = f.run(&["plugin", "marketplace", "list", "--json"]);
+    assert!(json.status.success());
+    assert_eq!(stdout(&json).trim(), "[]");
+}
+
+#[test]
+fn marketplace_help_exits_zero() {
+    let f = Fixture::new();
+    let out = f.run(&["plugin", "marketplace", "--help"]);
+    assert!(out.status.success());
+    assert!(stdout(&out).starts_with("Usage: cometix plugin marketplace [options] [command]"));
+}
