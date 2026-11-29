@@ -133,7 +133,7 @@ fn purge_help_exits_zero() {
     assert!(out.status.success());
     let text = stdout(&out);
     assert!(text.starts_with("Usage: cometix purge [options] [path]"));
-    assert!(text.contains("--all              Purge state for every project"));
+    assert!(text.contains("--all              Delete data for every project"));
     assert!(text.contains("-y, --yes          Skip confirmation prompt"));
 }
 

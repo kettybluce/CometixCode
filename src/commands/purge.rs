@@ -17,11 +17,10 @@ Delete a project's Claude Code data (transcripts, tasks, file history, and its
 entry in ~/.claude.json) from this computer only
 
 Options:
-  --all              Purge state for every project (mutually exclusive with
-                     [path])
+  --all              Delete data for every project (can't be used with [path])
   --dry-run          List what would be deleted without deleting anything
   -h, --help         Display help for command
-  -i, --interactive  Prompt for each item before deleting
+  -i, --interactive  Ask before deleting each item
   -y, --yes          Skip confirmation prompt";
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -347,9 +346,9 @@ mod tests {
     #[test]
     fn help_contract_lists_official_options() {
         assert!(HELP.starts_with("Usage: cometix purge [options] [path]"));
-        assert!(HELP.contains("--all              Purge state for every project"));
+        assert!(HELP.contains("--all              Delete data for every project"));
         assert!(HELP.contains("--dry-run          List what would be deleted"));
-        assert!(HELP.contains("-i, --interactive  Prompt for each item"));
+        assert!(HELP.contains("-i, --interactive  Ask before deleting each item"));
         assert!(HELP.contains("-y, --yes          Skip confirmation prompt"));
     }
 
