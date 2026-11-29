@@ -694,7 +694,7 @@ fn run_mcp_list_cli(args: &[String]) -> anyhow::Result<()> {
     crate::utils::process_runtime::set_process_runtime_handle(runtime.handle().clone());
     let rows = mcp_list_rows(&runtime)?;
     if rows.is_empty() {
-        println!("No MCP servers configured.");
+        println!("No MCP servers configured. Use `cometix mcp add` to add a server.");
         return Ok(());
     }
 
