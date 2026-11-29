@@ -37,11 +37,16 @@ pub fn describe_mcp_config_file_path(scope: ConfigScope) -> String {
             .join(".mcp.json")
             .display()
             .to_string(),
-        ConfigScope::Local => format!(
-            "{} [project: {}]",
-            crate::utils::env::get_global_claude_file().display(),
-            std::env::current_dir().unwrap_or_default().display()
-        ),
+        ConfigScope::Local => {
+            let project = crate::utils::config::normalize_project_path(
+                &std::env::current_dir().unwrap_or_default().to_string_lossy(),
+            );
+            let project = project.strip_prefix("//?/").unwrap_or(&project).to_string();
+            format!(
+                "{} [project: {project}]",
+                crate::utils::env::get_global_claude_file().display()
+            )
+        }
         ConfigScope::Dynamic => "Dynamically configured".to_string(),
         ConfigScope::Enterprise => get_enterprise_mcp_file_path_readonly()
             .display()

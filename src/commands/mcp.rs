@@ -651,13 +651,8 @@ fn run_mcp_remove_cli(args: &[String]) -> anyhow::Result<()> {
     };
 
     let removed = crate::services::mcp::config::remove_mcp_server_config(name, scope)?;
-    let display_name = if removed.scope == crate::services::mcp::types::ConfigScope::User {
-        format!("\"{name}\"")
-    } else {
-        name.to_string()
-    };
     println!(
-        "Removed MCP server {display_name} from {} config",
+        "Removed MCP server \"{name}\" from {} config",
         removed.scope.as_str()
     );
     println!("File modified: {}", removed.path.display());
