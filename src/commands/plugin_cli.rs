@@ -99,8 +99,8 @@ Options:
                        longer needed (requires -y in non-interactive contexts)
   -s, --scope <scope>  Uninstall from scope: user, project, or local (default:
                        \"user\")
-  -y, --yes            Skip the --prune confirmation prompt (required when stdin
-                       or stdout is not a TTY)";
+  -y, --yes            Skip the --prune confirmation prompt (required when input
+                       or output is piped or redirected)";
 
 const PRUNE_HELP: &str = "Usage: cometix plugin prune|autoremove [options]
 
@@ -110,8 +110,8 @@ Options:
   --dry-run            List what would be removed without removing
   -h, --help           Display help for command
   -s, --scope <scope>  Prune at scope: user, project, or local (default: \"user\")
-  -y, --yes            Skip the confirmation prompt (required when stdin or
-                       stdout is not a TTY)";
+  -y, --yes            Skip the confirmation prompt (required when input or
+                       output is piped or redirected)";
 
 #[derive(Debug, Clone, PartialEq)]
 struct PluginRow {
