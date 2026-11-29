@@ -47,6 +47,7 @@ pub mod plan;
 pub mod plugin;
 pub mod plugin_cli;
 pub mod plugin_configure_cli;
+pub mod plugin_details_cli;
 pub mod plugin_init_cli;
 pub mod plugin_install_cli;
 pub mod plugin_marketplace_cli;
