@@ -374,6 +374,7 @@ pub fn mcp_stdio_server_config_schema() -> &'static Schema {
                 zod::array(zod::string()).default(serde_json::json!([])),
             ),
             ("env", zod::record(zod::string()).optional()),
+            ("timeout", zod::number().int().positive().optional()),
         ])
     })
 }
@@ -398,6 +399,7 @@ fn mcp_oauth_config_schema() -> &'static Schema {
                     .starts_with_message("https://", "authServerMetadataUrl must use https://")
                     .optional(),
             ),
+            ("scopes", zod::string().optional()),
             ("xaa", mcp_xaa_config_schema().clone().optional()),
         ])
     })
@@ -413,6 +415,7 @@ pub fn mcp_sse_server_config_schema() -> &'static Schema {
             ("headers", zod::record(zod::string()).optional()),
             ("headersHelper", zod::string().optional()),
             ("oauth", mcp_oauth_config_schema().clone().optional()),
+            ("timeout", zod::number().int().positive().optional()),
         ])
     })
 }
@@ -454,6 +457,7 @@ pub fn mcp_http_server_config_schema() -> &'static Schema {
             ("headers", zod::record(zod::string()).optional()),
             ("headersHelper", zod::string().optional()),
             ("oauth", mcp_oauth_config_schema().clone().optional()),
+            ("timeout", zod::number().int().positive().optional()),
         ])
     })
 }
@@ -467,6 +471,7 @@ pub fn mcp_web_socket_server_config_schema() -> &'static Schema {
             ("url", zod::string()),
             ("headers", zod::record(zod::string()).optional()),
             ("headersHelper", zod::string().optional()),
+            ("timeout", zod::number().int().positive().optional()),
         ])
     })
 }

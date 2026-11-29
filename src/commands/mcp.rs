@@ -95,8 +95,8 @@ pub fn maybe_run_mcp_cli(argv: &[String]) -> Option<i32> {
             }
         }),
         "add-json" => Some(match run_mcp_add_json_cli(args) {
-            Ok((name, scope)) => {
-                println!("Added MCP server '{name}' to {scope} scope.");
+            Ok((name, scope, kind)) => {
+                println!("Added {kind} MCP server {name} to {scope} config");
                 0
             }
             Err(error) => {
@@ -786,8 +786,292 @@ fn redact_list_url(url: &str) -> String {
     }
 }
 
-fn run_mcp_add_json_cli(args: &[String]) -> anyhow::Result<(String, &'static str)> {    let mut scope = crate::services::mcp::types::ConfigScope::Local;
+/// One of the server shapes `mcp add-json` accepts. Maps to the branches of
+/// the official zod union (stdio / sse / http / ws).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AddJsonKind {
+    Stdio,
+    Sse,
+    Http,
+    Ws,
+}
+
+impl AddJsonKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Stdio => "stdio",
+            Self::Sse => "sse",
+            Self::Http => "http",
+            Self::Ws => "ws",
+        }
+    }
+}
+
+/// The name zod gives a JSON value in "expected X, received Y" messages.
+fn zod_received(value: Option<&Value>) -> &'static str {
+    match value {
+        None => "undefined",
+        Some(Value::Null) => "null",
+        Some(Value::Bool(_)) => "boolean",
+        Some(Value::Number(_)) => "number",
+        Some(Value::String(_)) => "string",
+        Some(Value::Array(_)) => "array",
+        Some(Value::Object(_)) => "object",
+    }
+}
+
+/// zod path formatting for an object key: `.key` for identifier-like keys,
+/// `["key"]` otherwise.
+fn zod_key(parent: &str, key: &str) -> String {
+    let identifier = !key.is_empty()
+        && key.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if identifier {
+        format!("{parent}.{key}")
+    } else {
+        format!("{parent}[\"{key}\"]")
+    }
+}
+
+/// An optional record of strings (`env`, `headers`). Only an absent key means
+/// "no value"; `null` is a type error, as in zod. Returns the cleaned value
+/// (keys in sorted order) when every entry is a string, plus the issue text
+/// for every bad entry.
+fn string_record(
+    object: &serde_json::Map<String, Value>,
+    parent: &'static str,
+    key: &'static str,
+) -> (Option<Value>, Vec<String>) {
+    let mut issues = Vec::new();
+    match object.get(key) {
+        None => (None, issues),
+        Some(Value::Object(entries)) => {
+            let mut sorted: Vec<(&String, &Value)> = entries.iter().collect();
+            sorted.sort_by(|a, b| a.0.cmp(b.0));
+            let mut clean = serde_json::Map::new();
+            for (name, value) in sorted {
+                match value {
+                    Value::String(_) => {
+                        clean.insert(name.clone(), value.clone());
+                    }
+                    other => issues.push(format!(
+                        "{}: expected string, received {}",
+                        zod_key(parent, name),
+                        zod_received(Some(other))
+                    )),
+                }
+            }
+            if issues.is_empty() {
+                (Some(Value::Object(clean)), issues)
+            } else {
+                (None, issues)
+            }
+        }
+        Some(other) => {
+            issues.push(format!(
+                "{key}: expected record, received {}",
+                zod_received(Some(other))
+            ));
+            (None, issues)
+        }
+    }
+}
+
+/// Maps to: the official `mcp add-json` zod schema. Validates the parsed
+/// server and returns the normalized value the official command stores: known
+/// keys only, `args` defaulted to `[]`, `streamable-http` stored as `http`.
+/// Errors reproduce the official `Invalid configuration: …` messages.
+fn validate_and_normalize_add_json(server: &Value) -> anyhow::Result<(Value, AddJsonKind)> {
+    let Some(object) = server.as_object() else {
+        anyhow::bail!(
+            "Invalid configuration: not a JSON object. Check its quotes, commas and braces."
+        );
+    };
+    let unknown_type = || -> anyhow::Error {
+        anyhow::anyhow!(
+            "Invalid configuration: unknown \"type\". Use \"stdio\", \"sse\", \"http\" (or \"streamable-http\") or \"ws\"."
+        )
+    };
+    let kind = match object.get("type") {
+        Some(Value::String(kind)) => match kind.as_str() {
+            "stdio" => AddJsonKind::Stdio,
+            "sse" => AddJsonKind::Sse,
+            "http" | "streamable-http" => AddJsonKind::Http,
+            "ws" => AddJsonKind::Ws,
+            _ => return Err(unknown_type()),
+        },
+        Some(_) => return Err(unknown_type()),
+        None => {
+            if object.contains_key("command") {
+                AddJsonKind::Stdio
+            } else if object.contains_key("url") {
+                anyhow::bail!(
+                    "Invalid configuration: it has a \"url\" but no \"type\". Add \"type\": \"http\" (or \"sse\" / \"ws\")."
+                );
+            } else {
+                anyhow::bail!(
+                    "Invalid configuration: it needs a \"command\" for a local server, or a \"type\" and a \"url\" for a remote one."
+                );
+            }
+        }
+    };
+
+    let mut issues: Vec<String> = Vec::new();
+    let mut out = serde_json::Map::new();
+
+    if kind == AddJsonKind::Stdio {
+        match object.get("command") {
+            Some(value @ Value::String(_)) => {
+                out.insert("command".to_string(), value.clone());
+            }
+            other => issues.push(format!(
+                "command: expected string, received {}",
+                zod_received(other)
+            )),
+        }
+        match object.get("args") {
+            None => {
+                out.insert("args".to_string(), Value::Array(Vec::new()));
+            }
+            Some(Value::Array(items)) => {
+                for (index, item) in items.iter().enumerate() {
+                    if !item.is_string() {
+                        issues.push(format!(
+                            "args.{index}: expected string, received {}",
+                            zod_received(Some(item))
+                        ));
+                    }
+                }
+                out.insert("args".to_string(), Value::Array(items.clone()));
+            }
+            other => issues.push(format!(
+                "args: expected array, received {}",
+                zod_received(other)
+            )),
+        }
+        match string_record(object, "env", "env") {
+            (Some(env), issues_so_far) if issues_so_far.is_empty() => {
+                out.insert("env".to_string(), env);
+            }
+            (_, record_issues) => issues.extend(record_issues),
+        }
+    } else {
+        match object.get("url") {
+            Some(value @ Value::String(_)) => {
+                out.insert("url".to_string(), value.clone());
+            }
+            other => issues.push(format!("url: expected string, received {}", zod_received(other))),
+        }
+        match string_record(object, "headers", "headers") {
+            (Some(headers), issues_so_far) if issues_so_far.is_empty() => {
+                out.insert("headers".to_string(), headers);
+            }
+            (_, record_issues) => issues.extend(record_issues),
+        }
+        // The ws schema carries no `oauth`: an `oauth` block is dropped.
+        match object.get("oauth") {
+            _ if kind == AddJsonKind::Ws => {}
+            None => {}
+            Some(Value::Object(oauth)) => {
+                let mut clean = serde_json::Map::new();
+                // Known keys, in the port's schema order.
+                for (key, check) in [
+                    ("clientId", 0),
+                    ("callbackPort", 1),
+                    ("authServerMetadataUrl", 0),
+                    ("scopes", 0),
+                    ("xaa", 2),
+                ] {
+                    let Some(value) = oauth.get(key) else {
+                        continue;
+                    };
+                    let (expected, valid) = match check {
+                        0 => ("string", value.is_string()),
+                        1 => ("number", value.is_number()),
+                        _ => ("boolean", value.is_boolean()),
+                    };
+                    if valid {
+                        clean.insert(key.to_string(), value.clone());
+                    } else {
+                        issues.push(format!(
+                            "oauth.{key}: expected {expected}, received {}",
+                            zod_received(Some(value))
+                        ));
+                    }
+                }
+                // An explicitly given `oauth` object is kept even when empty.
+                out.insert("oauth".to_string(), Value::Object(clean));
+            }
+            Some(other) => issues.push(format!(
+                "oauth: expected object, received {}",
+                zod_received(Some(other))
+            )),
+        }
+    }
+    match object.get("timeout") {
+        None => {}
+        Some(Value::Number(number)) => {
+            // `z.number().int().positive()`: a non-integer reports "expected
+            // int", an integer outside the range reports "Too small".
+            let is_integer = number.is_i64() || number.is_u64()
+                || number.as_f64().is_some_and(|value| value.fract() == 0.0);
+            if !is_integer {
+                issues.push("timeout: expected int, received number".to_string());
+            } else if number.as_f64().is_some_and(|value| value <= 0.0) {
+                issues.push("timeout: Too small: expected number to be >0".to_string());
+            } else {
+                // JSON has no int/float split: an integral float is stored as
+                // an integer (`2.0` -> `2`), matching the official output.
+                let value = match number.as_i64() {
+                    Some(integer) => Value::Number(integer.into()),
+                    None => match number.as_u64() {
+                        Some(integer) => Value::Number(integer.into()),
+                        None => Value::Number(
+                            serde_json::Number::from(number.as_f64().unwrap_or_default() as i64),
+                        ),
+                    },
+                };
+                out.insert("timeout".to_string(), value);
+            }
+        }
+        Some(other) => issues.push(format!(
+            "timeout: expected number, received {}",
+            zod_received(Some(other))
+        )),
+    }
+
+    if !issues.is_empty() {
+        anyhow::bail!("Invalid configuration: {}", issues.join(", "));
+    }
+
+    if kind != AddJsonKind::Stdio || object.contains_key("type") {
+        out.insert("type".to_string(), Value::String(kind.label().to_string()));
+    }
+    // Official key order: type, then the branch fields, then timeout.
+    let mut ordered = serde_json::Map::new();
+    for key in [
+        "type",
+        "command",
+        "args",
+        "env",
+        "url",
+        "headers",
+        "oauth",
+        "timeout",
+    ] {
+        if let Some(value) = out.remove(key) {
+            ordered.insert(key.to_string(), value);
+        }
+    }
+    Ok((Value::Object(ordered), kind))
+}
+
+fn run_mcp_add_json_cli(
+    args: &[String],
+) -> anyhow::Result<(String, &'static str, &'static str)> {
+    let mut scope = crate::services::mcp::types::ConfigScope::Local;
     let mut positional = Vec::new();
+    let mut client_secret_requested = false;
     let mut index = 0;
 
     while index < args.len() {
@@ -810,8 +1094,10 @@ fn run_mcp_add_json_cli(args: &[String]) -> anyhow::Result<(String, &'static str
             index += 1;
             continue;
         }
-        if arg == "--client-secret" || arg.starts_with("--client-secret=") {
-            anyhow::bail!("--client-secret is not supported by this build");
+        if arg == "--client-secret" {
+            client_secret_requested = true;
+            index += 1;
+            continue;
         }
         if arg != "-" && arg.starts_with('-') {
             anyhow::bail!("unknown option '{arg}'");
@@ -825,9 +1111,39 @@ fn run_mcp_add_json_cli(args: &[String]) -> anyhow::Result<(String, &'static str
     }
     let name = positional.remove(0);
     let payload = positional.remove(0);
-    let server = read_mcp_add_json_payload(&payload)?;
+    let (server, kind) = validate_and_normalize_add_json(&read_mcp_add_json_payload(&payload)?)?;
+    // `--client-secret` only applies to remote servers that declare an OAuth
+    // client id; elsewhere it is ignored. The secret is resolved before the
+    // server is written, so a non-TTY run without one fails cleanly.
+    let needs_secret = client_secret_requested
+        && kind != AddJsonKind::Stdio
+        && server["oauth"]["clientId"].is_string();
+    let client_secret = if needs_secret {
+        read_mcp_client_secret()?
+    } else {
+        None
+    };
     crate::services::mcp::config::add_mcp_server_config(&name, &server, scope)?;
-    Ok((name, scope.as_str()))
+    if let Some(secret) = client_secret {
+        save_client_secret_for(&name, scope, &secret);
+    }
+    Ok((name, scope.as_str(), kind.label()))
+}
+
+/// Store an OAuth client secret for a just-added server in the given scope.
+fn save_client_secret_for(name: &str, scope: crate::services::mcp::types::ConfigScope, secret: &str) {
+    let global_config = crate::utils::config::load_global_config();
+    let project_config = crate::utils::config::get_current_project_config();
+    if let Some(config) = crate::services::mcp::config::get_mcp_configs_by_scope_readonly(
+        scope,
+        &global_config,
+        &project_config,
+    )
+    .servers
+    .get(name)
+    {
+        let _ = crate::services::mcp::auth::save_mcp_client_secret(name, &config, secret);
+    }
 }
 
 /// Detect a WSL runtime. CC only supports Desktop import on macOS and WSL;
@@ -1328,23 +1644,21 @@ fn run_mcp_add_cli(args: &[String]) -> anyhow::Result<()> {
     }
 
     let server = Value::Object(server);
+    // `--client-secret` applies to HTTP/SSE servers with a `--client-id`. The
+    // secret is resolved before the server is written so that a non-TTY run
+    // without `MCP_CLIENT_SECRET` fails without leaving a half-configured
+    // server behind (official behavior).
+    let needs_client_secret =
+        client_secret_requested && oauth_client_id_was_supplied && transport != "stdio";
+    let client_secret = if needs_client_secret {
+        read_mcp_client_secret()?
+    } else {
+        None
+    };
     crate::services::mcp::config::add_mcp_server_config(name, &server, scope)?;
 
-    if client_secret_requested && oauth_client_id_was_supplied && transport != "stdio" {
-        if let Some(secret) = read_mcp_client_secret()? {
-            let global_config = crate::utils::config::load_global_config();
-            let project_config = crate::utils::config::get_current_project_config();
-            if let Some(config) = crate::services::mcp::config::get_mcp_configs_by_scope_readonly(
-                scope,
-                &global_config,
-                &project_config,
-            )
-            .servers
-            .get(name)
-            {
-                let _ = crate::services::mcp::auth::save_mcp_client_secret(name, &config, &secret);
-            }
-        }
+    if let Some(secret) = client_secret {
+        save_client_secret_for(name, scope, &secret);
     }
 
     let transport_label = match transport.as_str() {
@@ -1448,7 +1762,9 @@ fn read_mcp_client_secret() -> anyhow::Result<Option<String>> {
     }
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
-        return Ok(None);
+        anyhow::bail!(
+            "No TTY available to prompt for client secret. Set MCP_CLIENT_SECRET env var instead."
+        );
     }
     print!("Enter OAuth client secret: ");
     std::io::Write::flush(&mut std::io::stdout())?;
