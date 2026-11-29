@@ -15,6 +15,12 @@
 
 use serde_json::{Map, Value};
 
+use crate::services::plugins::plugin_operations::{
+    PluginOperationResult, assert_installable_scope, disable_all_plugins_op, disable_plugin_op,
+    enable_plugin_op,
+};
+use crate::utils::plugins::schemas::PluginScope;
+
 const PLUGIN_HELP: &str = "Usage: cometix plugin|plugins [options] [command]
 
 Manage CometixCode plugins
@@ -56,6 +62,29 @@ Options:
   -h, --help            Display help for command
   --json                Output as JSON";
 
+const ENABLE_HELP: &str = "Usage: cometix plugin enable [options] <plugin>
+
+Enable a disabled plugin
+
+Options:
+  -h, --help           Display help for command
+  --json               Print one machine-readable result line on stdout instead
+                       of the human message (same exit codes)
+  -s, --scope <scope>  Installation scope: user, project, local (default:
+                       auto-detect)";
+
+const DISABLE_HELP: &str = "Usage: cometix plugin disable [options] [plugin]
+
+Disable an enabled plugin
+
+Options:
+  -a, --all            Disable all enabled plugins
+  -h, --help           Display help for command
+  --json               Print one machine-readable result line on stdout instead
+                       of the human message (same exit codes)
+  -s, --scope <scope>  Installation scope: user, project, local (default:
+                       auto-detect)";
+
 #[derive(Debug, Clone, PartialEq)]
 struct PluginRow {
     id: String,
@@ -95,7 +124,182 @@ pub fn maybe_run_plugin_cli(argv: &[String]) -> Option<i32> {
             Some(0)
         }
         Some("list") => Some(run_list(&rest[1..])),
+        Some("enable") => Some(run_toggle("enable", &rest[1..])),
+        Some("disable") => Some(run_toggle("disable", &rest[1..])),
         _ => None,
+    }
+}
+
+fn scope_str(scope: PluginScope) -> &'static str {
+    match scope {
+        PluginScope::User => "user",
+        PluginScope::Project => "project",
+        PluginScope::Local => "local",
+        PluginScope::Managed => "managed",
+    }
+}
+
+/// Maps to: CC `pluginOperations.ts#setPluginEnabledOp` CLI wrapper. Reuses the
+/// already-ported enable/disable operations; this function only owns argument
+/// parsing, the tokio runtime, and the human/`--json` output contract.
+fn run_toggle(kind: &str, args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!("{}", if kind == "enable" { ENABLE_HELP } else { DISABLE_HELP });
+        return 0;
+    }
+
+    let mut json = false;
+    let mut all = false;
+    let mut scope_arg: Option<String> = None;
+    let mut plugin: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--json" => json = true,
+            "-a" | "--all" => all = true,
+            "-s" | "--scope" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => scope_arg = Some(value.clone()),
+                    None => {
+                        eprintln!("error: option '-s, --scope <scope>' argument missing");
+                        return 1;
+                    }
+                }
+            }
+            other if other.starts_with("--scope=") => {
+                scope_arg = Some(other["--scope=".len()..].to_string());
+            }
+            other if other.starts_with('-') => {
+                eprintln!("error: unknown option '{other}'");
+                return 1;
+            }
+            _ => {
+                if plugin.is_some() {
+                    eprintln!("error: too many arguments for 'plugin {kind}'. Expected 1 argument but got 2.");
+                    return 1;
+                }
+                plugin = Some(arg.clone());
+            }
+        }
+        index += 1;
+    }
+
+    let scope = match scope_arg.as_deref().map(assert_installable_scope).transpose() {
+        Ok(scope) => scope,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+
+    let result = if kind == "disable" && all {
+        block_on(disable_all_plugins_op())
+    } else if kind == "enable" {
+        let Some(plugin) = plugin.as_deref() else {
+            eprintln!("error: missing required argument 'plugin'");
+            return 1;
+        };
+        block_on(enable_plugin_op(plugin, scope))
+    } else {
+        let Some(plugin) = plugin.as_deref() else {
+            eprintln!("Please specify a plugin name or use --all to disable all plugins");
+            return 1;
+        };
+        block_on(disable_plugin_op(plugin, scope))
+    };
+
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
+
+    let input = plugin.as_deref().unwrap_or("");
+    let (stdout, stderr, code) = toggle_output(kind, input, all, &result, json);
+    if !stdout.is_empty() {
+        print!("{stdout}");
+    }
+    if !stderr.is_empty() {
+        eprint!("{stderr}");
+    }
+    code
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .expect("plugin command runtime");
+    // `disable` awaits `load_all_plugins`, whose detached work resolves the
+    // process runtime handle. Publish ours when the interactive launch has not
+    // already done so (this CLI path runs before `main::run`).
+    if crate::utils::process_runtime::runtime_handle_for_detached_work().is_none() {
+        crate::utils::process_runtime::set_process_runtime_handle(runtime.handle().clone());
+    }
+    runtime.block_on(future)
+}
+
+/// Pure result → (stdout, stderr, exit code) mapping so it can be unit tested.
+fn toggle_output(
+    kind: &str,
+    input: &str,
+    all: bool,
+    result: &PluginOperationResult,
+    json: bool,
+) -> (String, String, i32) {
+    if result.success {
+        if json {
+            let mut object = Map::new();
+            object.insert("command".to_string(), Value::String(kind.to_string()));
+            object.insert("outcome".to_string(), Value::String("ok".to_string()));
+            if all {
+                object.insert("all".to_string(), Value::Bool(true));
+            } else {
+                let id = result.plugin_id.as_deref().unwrap_or(input).to_string();
+                object.insert("plugin".to_string(), Value::String(id.clone()));
+                object.insert("pluginId".to_string(), Value::String(id));
+                object.insert(
+                    "scope".to_string(),
+                    Value::String(scope_str(result.scope.unwrap_or(PluginScope::User)).to_string()),
+                );
+            }
+            object.insert("message".to_string(), Value::String(result.message.clone()));
+            let line = serde_json::to_string(&Value::Object(object)).unwrap_or_default();
+            (format!("{line}\n"), String::new(), 0)
+        } else {
+            (format!("√ {}\n", result.message), String::new(), 0)
+        }
+    } else {
+        let human = format!("× Failed to {kind} plugin \"{input}\": {}\n", result.message);
+        if json {
+            let mut object = Map::new();
+            object.insert("command".to_string(), Value::String(kind.to_string()));
+            object.insert("outcome".to_string(), Value::String("failed".to_string()));
+            if all {
+                object.insert("all".to_string(), Value::Bool(true));
+            } else {
+                object.insert("plugin".to_string(), Value::String(input.to_string()));
+            }
+            object.insert("message".to_string(), Value::String(result.message.clone()));
+            if result.message.contains("is already enabled")
+                || result.message.contains("is already disabled")
+            {
+                object.insert(
+                    "failureCode".to_string(),
+                    Value::String("already_in_goal_state".to_string()),
+                );
+                object.insert("alreadyInGoalState".to_string(), Value::Bool(true));
+            }
+            let line = serde_json::to_string(&Value::Object(object)).unwrap_or_default();
+            (format!("{line}\n"), human, 1)
+        } else {
+            (String::new(), human, 1)
+        }
     }
 }
 
@@ -368,5 +572,87 @@ mod tests {
         let rows = build_rows(&data, &enabled, &known);
         assert_eq!(rows[0].status(), "✓ enabled");
         assert!(rows[0].errors.is_empty());
+    }
+
+    fn ok_result(message: &str, id: &str, scope: PluginScope) -> PluginOperationResult {
+        PluginOperationResult {
+            success: true,
+            message: message.to_string(),
+            plugin_id: Some(id.to_string()),
+            plugin_name: Some(id.split('@').next().unwrap_or(id).to_string()),
+            scope: Some(scope),
+            reverse_dependents: None,
+        }
+    }
+
+    fn fail_result(message: &str) -> PluginOperationResult {
+        PluginOperationResult {
+            success: false,
+            message: message.to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn toggle_success_human_and_json_output() {
+        let result = ok_result(
+            "Successfully enabled plugin: demo (scope: user)",
+            "demo@market",
+            PluginScope::User,
+        );
+        let (out, err, code) = toggle_output("enable", "demo@market", false, &result, false);
+        assert_eq!(out, "√ Successfully enabled plugin: demo (scope: user)\n");
+        assert_eq!(err, "");
+        assert_eq!(code, 0);
+
+        let (out, err, code) = toggle_output("enable", "demo@market", false, &result, true);
+        assert_eq!(err, "");
+        assert_eq!(code, 0);
+        assert!(out.contains("\"command\":\"enable\""));
+        assert!(out.contains("\"outcome\":\"ok\""));
+        assert!(out.contains("\"plugin\":\"demo@market\""));
+        assert!(out.contains("\"pluginId\":\"demo@market\""));
+        assert!(out.contains("\"scope\":\"user\""));
+        // Field order: command before outcome before plugin before message.
+        let c = out.find("\"command\"").unwrap();
+        let o = out.find("\"outcome\"").unwrap();
+        let p = out.find("\"plugin\"").unwrap();
+        let m = out.find("\"message\"").unwrap();
+        assert!(c < o && o < p && p < m);
+    }
+
+    #[test]
+    fn toggle_already_state_failure_human_and_json() {
+        let result = fail_result("Plugin \"a@m\" is already enabled");
+        let (out, err, code) = toggle_output("enable", "a@m", false, &result, false);
+        assert_eq!(out, "");
+        assert_eq!(
+            err,
+            "× Failed to enable plugin \"a@m\": Plugin \"a@m\" is already enabled\n"
+        );
+        assert_eq!(code, 1);
+
+        let (out, err, code) = toggle_output("enable", "a@m", false, &result, true);
+        assert_eq!(code, 1);
+        assert!(out.contains("\"outcome\":\"failed\""));
+        assert!(out.contains("\"failureCode\":\"already_in_goal_state\""));
+        assert!(out.contains("\"alreadyInGoalState\":true"));
+        assert!(err.starts_with("× Failed to enable plugin \"a@m\":"));
+    }
+
+    #[test]
+    fn toggle_all_json_ok_shape() {
+        let result = PluginOperationResult {
+            success: true,
+            message: "Disabled 2 plugins".to_string(),
+            ..Default::default()
+        };
+        let (out, err, code) = toggle_output("disable", "", true, &result, true);
+        assert_eq!(err, "");
+        assert_eq!(code, 0);
+        assert!(out.contains("\"command\":\"disable\""));
+        assert!(out.contains("\"outcome\":\"ok\""));
+        assert!(out.contains("\"all\":true"));
+        assert!(out.contains("\"message\":\"Disabled 2 plugins\""));
     }
 }
