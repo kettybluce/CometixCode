@@ -44,13 +44,24 @@ pub fn maybe_run_mcp_xaa_cli(argv: &[String], rt: &tokio::runtime::Runtime) -> O
     })
 }
 
+const MCP_HELP: &str = "Usage: cometix mcp [options] [command]\n\nConfigure and manage MCP servers\n\nOptions:\n  -h, --help                            Display help for command\n\nCommands:\n  add [options] <name> <commandOrUrl> [args...]\n      Add an MCP server\n  add-from-claude-desktop [options]     Import MCP servers from Claude Desktop\n                                        (Mac and WSL only)\n  add-json [options] <name> <json>      Add an MCP server (stdio, SSE, HTTP, or\n                                        WebSocket) with a JSON string, or - to\n                                        read it from stdin\n  get <name>                            Get details about an MCP server.\n                                        Unapproved .mcp.json servers are shown\n                                        as \u{23f8} Pending approval and not connected\n                                        to; approved servers are health-checked\n                                        unless disabled for this project.\n  help [command]                        display help for command\n  list                                  List configured MCP servers. Unapproved\n                                        .mcp.json servers are shown as \u{23f8} Pending\n                                        approval and not connected to; approved\n                                        servers are health-checked unless\n                                        disabled for this project.\n  login [options] <name>                Authenticate with an MCP server (HTTP,\n                                        SSE, or claude.ai connector)\n  logout <name>                         Clear stored OAuth credentials for an\n                                        MCP server\n  remove [options] <name>               Remove an MCP server\n  reset-project-choices                 Reset all approved and rejected\n                                        project-scoped (.mcp.json) servers\n                                        within this project\n  serve [options]                       Start the Claude Code MCP server";
+
 /// Handle the non-interactive MCP configuration commands that must run before
 /// the retained TUI starts. This mirrors Claude Code's `mcp add-json` command;
 /// the `-` payload is read from stdin so secrets never appear in argv/history.
 pub fn maybe_run_mcp_cli(argv: &[String]) -> Option<i32> {
     let mcp_index = argv.iter().position(|arg| arg == "mcp")?;
-    let subcommand = argv.get(mcp_index + 1).map(String::as_str)?;
-    let args = &argv[mcp_index + 2..];
+    let rest = &argv[mcp_index + 1..];
+    if rest.is_empty() {
+        eprintln!("{MCP_HELP}");
+        return Some(1);
+    }
+    if rest[0] == "-h" || rest[0] == "--help" {
+        println!("{MCP_HELP}");
+        return Some(0);
+    }
+    let subcommand = rest[0].as_str();
+    let args = &rest[1..];
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         match subcommand {
             "add-json" => print_mcp_add_json_help(),

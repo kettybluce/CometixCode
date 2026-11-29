@@ -1000,7 +1000,9 @@ mod tests {
     fn parse_subcommand_mcp() {
         let c = parse_cli_config(&argv(&["mcp"]));
         assert_eq!(c.subcommand.as_deref(), Some("mcp"));
-        assert!(!c.unimplemented_reasons().is_empty());
+        // Bare `cometix mcp` now prints the MCP help (live), not unimplemented.
+        assert!(c.is_live_mcp_command());
+        assert!(c.unimplemented_reasons().is_empty());
     }
 
     #[test]

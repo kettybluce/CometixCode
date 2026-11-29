@@ -329,8 +329,12 @@ impl CliConfig {
     }
 
     pub(crate) fn is_live_mcp_command(&self) -> bool {
-        matches!(
-            self.mcp_subcommand(),
+        let Some(mcp_index) = self.argv.iter().position(|arg| arg == "mcp") else {
+            return false;
+        };
+        match self.argv.get(mcp_index + 1).map(String::as_str) {
+            // Bare `cometix mcp` and `mcp -h/--help` print the MCP help.
+            None | Some("-h") | Some("--help") => true,
             Some(
                 "add"
                     | "add-from-claude-desktop"
@@ -341,9 +345,10 @@ impl CliConfig {
                     | "logout"
                     | "remove"
                     | "reset-project-choices"
-                    | "serve"
-            )
-        )
+                    | "serve",
+            ) => true,
+            _ => false,
+        }
     }
 
     fn mcp_subcommand(&self) -> Option<&str> {
