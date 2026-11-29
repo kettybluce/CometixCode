@@ -110,3 +110,60 @@ fn marketplace_help_exits_zero() {
     assert!(out.status.success());
     assert!(stdout(&out).starts_with("Usage: cometix plugin marketplace [options] [command]"));
 }
+
+impl Fixture {
+    fn known(&self) -> Value {
+        serde_json::from_slice(
+            &fs::read(self.home.join("plugins").join("known_marketplaces.json")).unwrap(),
+        )
+        .unwrap()
+    }
+    fn known_has(&self, name: &str) -> bool {
+        self.known().get(name).is_some()
+    }
+}
+
+#[test]
+fn marketplace_remove_deletes_declaration() {
+    let f = Fixture::new();
+    f.seed();
+    let out = f.run(&["plugin", "marketplace", "remove", "mymkt"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    assert_eq!(stdout(&out), "√ Successfully removed marketplace: mymkt\n");
+    assert!(!f.known_has("mymkt"));
+    assert!(f.known_has("dirmkt"));
+}
+
+#[test]
+fn marketplace_remove_json() {
+    let f = Fixture::new();
+    f.seed();
+    let out = f.run(&["plugin", "marketplace", "rm", "dirmkt", "--json"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["command"], "marketplace-remove");
+    assert_eq!(v["outcome"], "ok");
+    assert_eq!(v["marketplace"], "dirmkt");
+    assert!(!f.known_has("dirmkt"));
+}
+
+#[test]
+fn marketplace_remove_missing_and_no_arg_and_builtin() {
+    let f = Fixture::new();
+    f.seed();
+    let missing = f.run(&["plugin", "marketplace", "remove", "nope"]);
+    assert!(!missing.status.success());
+    assert!(
+        stderr(&missing).contains("× Failed to remove marketplace: Marketplace 'nope' not found"),
+        "stderr={}",
+        stderr(&missing)
+    );
+
+    let no_arg = f.run(&["plugin", "marketplace", "remove"]);
+    assert!(!no_arg.status.success());
+    assert_eq!(stderr(&no_arg).trim(), "error: missing required argument 'name'");
+
+    let builtin = f.run(&["plugin", "marketplace", "remove", "anthropic-plugin-directory"]);
+    assert!(builtin.status.success());
+    assert!(stdout(&builtin).contains("Anthropic Directory is off."));
+}

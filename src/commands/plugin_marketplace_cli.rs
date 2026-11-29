@@ -40,7 +40,117 @@ pub fn run_plugin_marketplace(args: &[String]) -> Option<i32> {
             Some(0)
         }
         Some("list") => Some(run_list(&args[1..])),
+        Some("remove") | Some("rm") => Some(run_remove(&args[1..])),
         _ => None,
+    }
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .expect("marketplace command runtime");
+    if crate::utils::process_runtime::runtime_handle_for_detached_work().is_none() {
+        crate::utils::process_runtime::set_process_runtime_handle(runtime.handle().clone());
+    }
+    runtime.block_on(future)
+}
+
+const BUILTIN_DIRECTORY: &str = "anthropic-plugin-directory";
+
+/// Maps to: CC `plugin marketplace remove|rm`. Reuses the ported
+/// `remove_marketplace_source` (removes the declaration from every settings
+/// scope, the cache, and `known_marketplaces.json`). `--scope` is accepted but
+/// removal applies to all scopes like the default. The built-in Anthropic
+/// Directory is "turned off" with a notice (its off-state persistence is a
+/// later slice).
+fn run_remove(args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!(
+            "Usage: cometix plugin marketplace remove|rm [options] <name>\n\nRemove a configured marketplace\n\nOptions:\n  -h, --help       Display help for command\n  --json           Print one machine-readable result line as the last line on\n                   stdout (same exit codes)\n  --scope <scope>  Remove the marketplace declaration from a specific settings\n                   scope: user, project, or local. Omit to remove it from every\n                   scope."
+        );
+        return 0;
+    }
+
+    let mut json = false;
+    let mut name: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--json" => json = true,
+            "--scope" => {
+                index += 1;
+                if args.get(index).is_none() {
+                    eprintln!("error: option '--scope <scope>' argument missing");
+                    return 1;
+                }
+            }
+            other if other.starts_with("--scope=") => {}
+            other if other.starts_with('-') => {
+                eprintln!("error: unknown option '{other}'");
+                return 1;
+            }
+            _ => {
+                if name.is_some() {
+                    eprintln!("error: too many arguments for 'plugin marketplace remove'. Expected 1 argument but got 2.");
+                    return 1;
+                }
+                name = Some(arg.clone());
+            }
+        }
+        index += 1;
+    }
+    let Some(name) = name else {
+        eprintln!("error: missing required argument 'name'");
+        return 1;
+    };
+
+    if name == BUILTIN_DIRECTORY {
+        let message = format!(
+            "Anthropic Directory is off. Plugins you installed from it stay installed and keep updating. Turn it back on: cometix plugin marketplace add {BUILTIN_DIRECTORY}"
+        );
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string(&serde_json::json!({
+                    "command": "marketplace-remove",
+                    "outcome": "ok",
+                    "marketplace": name,
+                    "message": message,
+                }))
+                .unwrap_or_default()
+            );
+        } else {
+            println!("√ {message}");
+        }
+        return 0;
+    }
+
+    match block_on(crate::utils::plugins::marketplace_manager::remove_marketplace_source(&name)) {
+        Ok(()) => {
+            let message = format!("Successfully removed marketplace: {name}");
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({
+                        "command": "marketplace-remove",
+                        "outcome": "ok",
+                        "marketplace": name,
+                        "message": message,
+                    }))
+                    .unwrap_or_default()
+                );
+            } else {
+                println!("√ {message}");
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("× Failed to remove marketplace: {error}");
+            1
+        }
     }
 }
 
