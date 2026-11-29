@@ -149,3 +149,30 @@ fn plugin_list_help_exits_zero() {
     assert!(out.status.success());
     assert!(stdout(&out).starts_with("Usage: cometix plugin list [options]"));
 }
+
+
+#[test]
+fn plugin_list_data_size_only_with_json() {
+    let f = Fixture::new();
+    f.write_installed(json!({
+        "demo@market": [{ "scope": "user", "installPath": "C:/cache/demo", "version": "1.0.0", "installedAt": "2026-01-01T00:00:00.000Z" }]
+    }));
+    let sanitized: String = "demo@market"
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let data_dir = f.home.join("plugins").join("data").join(&sanitized);
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("blob.bin"), vec![0u8; 1002]).unwrap();
+
+    let out = f.run(&["plugin", "list", "--json", "--data-size"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v[0]["dataDirSize"]["bytes"], 1002);
+    assert!(v[0]["dataDirSize"]["human"].is_string());
+
+    // Without --json the flag leaves the text listing unchanged.
+    let text = f.run(&["plugin", "list", "--data-size"]);
+    assert!(text.status.success());
+    assert!(!stdout(&text).contains("dataDirSize"));
+}

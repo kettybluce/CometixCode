@@ -305,28 +305,61 @@ fn toggle_output(
 
 fn run_list(args: &[String]) -> i32 {
     let mut json = false;
-    for arg in args {
+    let mut data_size_requested = false;
+    let mut data_size_filter: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
         match arg.as_str() {
             "-h" | "--help" => {
                 println!("{LIST_HELP}");
                 return 0;
             }
             "--json" => json = true,
-            // Accepted; only affect --json upstream and are a later slice.
+            // `--available` needs the marketplace catalog — a later slice; it
+            // has no effect on the base listing.
             "--available" => {}
-            "--data-size" => {}
-            other if other.starts_with("--data-size=") => {}
+            "--data-size" => {
+                data_size_requested = true;
+                if let Some(next) = args.get(index + 1).filter(|next| !next.starts_with('-')) {
+                    data_size_filter = Some(next.clone());
+                    index += 1;
+                }
+            }
+            other if other.starts_with("--data-size=") => {
+                data_size_requested = true;
+                data_size_filter = Some(other["--data-size=".len()..].to_string());
+            }
             other if other.starts_with('-') => {
                 eprintln!("error: unknown option '{other}'");
                 return 1;
             }
             _ => {}
         }
+        index += 1;
     }
 
     let rows = collect_rows();
+    // `--data-size` only affects `--json` (matches the official contract).
+    let data_sizes = if data_size_requested && json {
+        let mut sizes = std::collections::HashMap::new();
+        for row in &rows {
+            if data_size_filter.as_ref().is_some_and(|filter| filter != &row.id) {
+                continue;
+            }
+            if let Ok(Some(size)) =
+                block_on(crate::utils::plugins::plugin_directories::get_plugin_data_dir_size(&row.id))
+            {
+                sizes.insert(row.id.clone(), size);
+            }
+        }
+        Some(sizes)
+    } else {
+        None
+    };
+
     if json {
-        println!("{}", render_json(&rows));
+        println!("{}", render_json(&rows, data_sizes.as_ref()));
     } else {
         print!("{}", render_text(&rows));
     }
@@ -456,7 +489,10 @@ fn render_text(rows: &[PluginRow]) -> String {
     out
 }
 
-fn render_json(rows: &[PluginRow]) -> String {
+fn render_json(
+    rows: &[PluginRow],
+    data_sizes: Option<&std::collections::HashMap<String, crate::utils::plugins::plugin_directories::PluginDataDirSize>>,
+) -> String {
     let mut array = Vec::with_capacity(rows.len());
     for row in rows {
         // `preserve_order` keeps insertion order in the serialized object.
@@ -491,6 +527,12 @@ fn render_json(rows: &[PluginRow]) -> String {
             "projectEnabled".to_string(),
             Value::Bool(row.project_enabled),
         );
+        if let Some(size) = data_sizes.and_then(|sizes| sizes.get(&row.id)) {
+            let mut data_size = Map::new();
+            data_size.insert("bytes".to_string(), Value::Number(size.bytes.into()));
+            data_size.insert("human".to_string(), Value::String(size.human.clone()));
+            object.insert("dataDirSize".to_string(), Value::Object(data_size));
+        }
         array.push(Value::Object(object));
     }
     serde_json::to_string_pretty(&Value::Array(array)).unwrap_or_else(|_| "[]".to_string())
@@ -513,7 +555,7 @@ mod tests {
             render_text(&rows),
             "No plugins installed. Use `cometix plugin install` to install a plugin.\n"
         );
-        assert_eq!(render_json(&rows), "[]");
+        assert_eq!(render_json(&rows, None), "[]");
     }
 
     #[test]
@@ -547,7 +589,7 @@ mod tests {
         }));
         let enabled = serde_json::json!({ "demo@market": true });
         let rows = build_rows(&data, &enabled, &HashSet::new());
-        let json = render_json(&rows);
+        let json = render_json(&rows, None);
         // Field order preserved by serde_json `preserve_order`.
         let id_pos = json.find("\"id\"").unwrap();
         let version_pos = json.find("\"version\"").unwrap();
