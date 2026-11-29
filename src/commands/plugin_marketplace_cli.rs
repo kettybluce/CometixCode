@@ -41,7 +41,12 @@ Options:
 /// subcommands so the caller's unimplemented guard handles them.
 pub fn run_plugin_marketplace(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
-        None | Some("-h") | Some("--help") => {
+        None => {
+            // Bare `plugin marketplace` prints help to stderr and exits 1.
+            eprintln!("{MARKETPLACE_HELP}");
+            Some(1)
+        }
+        Some("-h") | Some("--help") => {
             println!("{MARKETPLACE_HELP}");
             Some(0)
         }

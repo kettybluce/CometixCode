@@ -180,7 +180,12 @@ pub fn maybe_run_plugin_cli(argv: &[String]) -> Option<i32> {
         .position(|arg| arg == "plugin" || arg == "plugins")?;
     let rest = &argv[index + 1..];
     match rest.first().map(String::as_str) {
-        None | Some("-h") | Some("--help") => {
+        None => {
+            // Bare `cometix plugin` prints help to stderr and exits 1 (official).
+            eprintln!("{PLUGIN_HELP}");
+            Some(1)
+        }
+        Some("-h") | Some("--help") => {
             println!("{PLUGIN_HELP}");
             Some(0)
         }
