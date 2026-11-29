@@ -1,0 +1,253 @@
+//! Shell `plugin install|i` command.
+//!
+//! Maps to: CC `plugin install`. Resolves the plugin from a configured
+//! marketplace, installs it via `install_plugin_op`, and reproduces the human /
+//! `--json` output contract (including the "already installed … loads in place"
+//! message). `--config`, `--accept-command`, `--marketplace`, `--registry`,
+//! `-y` are parsed but not applied locally (documented boundary).
+
+use crate::services::plugins::plugin_operations::install_plugin_op;
+use crate::utils::plugins::schemas::PluginScope;
+use serde_json::Value;
+
+const HELP: &str = "Usage: cometix plugin install|i [options] <plugin>
+
+Install a plugin from available marketplaces (use plugin@marketplace for
+specific marketplace)
+
+Options:
+  --accept-command <sha256>  Accept the marketplace-declared command whose
+                             sha256 a previous --json run reported
+  --config <key=value>       Set a userConfig option declared in the plugin's
+                             manifest (repeatable)
+  -h, --help                 Display help for command
+  --json                     Print one machine-readable result line on stdout
+                             instead of the human message (same exit codes)
+  --marketplace <source>     Install <plugin> (its bare name) from the
+                             marketplace at this source
+  --registry <url>           For a <package>@npm install: resolve and download
+                             from this npm registry
+  -s, --scope <scope>        Installation scope: user, project, or local
+                             (default: \"user\")
+  -y, --yes                  Accept the displayed marketplace-declared command
+                             without the confirmation prompt";
+
+pub fn run_plugin_install(args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!("{HELP}");
+        return 0;
+    }
+    let mut json = false;
+    let mut scope = PluginScope::User;
+    let mut plugin: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--json" => json = true,
+            "-y" | "--yes" => {}
+            "-s" | "--scope" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => scope = match parse_scope(value) {
+                        Ok(scope) => scope,
+                        Err(message) => {
+                            eprintln!("{message}");
+                            return 1;
+                        }
+                    },
+                    None => {
+                        eprintln!("error: option '-s, --scope <scope>' argument missing");
+                        return 1;
+                    }
+                }
+            }
+            other if other.starts_with("--scope=") => {
+                scope = match parse_scope(&other["--scope=".len()..]) {
+                    Ok(scope) => scope,
+                    Err(message) => {
+                        eprintln!("{message}");
+                        return 1;
+                    }
+                };
+            }
+            // Value-taking options parsed but not applied locally.
+            "--config" | "--accept-command" | "--marketplace" | "--registry" => {
+                index += 1;
+            }
+            other if other.starts_with("--config=")
+                || other.starts_with("--accept-command=")
+                || other.starts_with("--marketplace=")
+                || other.starts_with("--registry=") => {}
+            other if other.starts_with('-') => {
+                eprintln!("error: unknown option '{other}'");
+                return 1;
+            }
+            _ => {
+                if plugin.is_some() {
+                    eprintln!("error: too many arguments for 'plugin install'. Expected 1 argument but got 2.");
+                    return 1;
+                }
+                plugin = Some(arg.clone());
+            }
+        }
+        index += 1;
+    }
+    let Some(plugin) = plugin else {
+        eprintln!("error: missing required argument 'plugin'");
+        return 1;
+    };
+
+    if !json {
+        print!("Installing plugin \"{plugin}\"...");
+    }
+
+    // Already-installed pre-check for explicit `name@marketplace` ids (the
+    // official message differs from a fresh install). Bare names defer to the
+    // operation, which resolves the marketplace.
+    if plugin.contains('@')
+        && let Some((message, version)) = block_on(precheck_already(&plugin, scope))
+    {
+        if json {
+            let line = serde_json::json!({
+                "command": "install",
+                "outcome": "ok",
+                "plugin": plugin,
+                "pluginId": plugin,
+                "scope": scope_str(scope),
+                "message": message,
+                "installedVersion": version,
+                "availableVersion": version,
+            });
+            println!("{}", serde_json::to_string(&line).unwrap_or_default());
+        } else {
+            println!("√ {message}");
+        }
+        return 0;
+    }
+
+    match block_on(install_plugin_op(&plugin, scope)) {
+        Ok(result) if result.success => {
+            let id = result.plugin_id.clone().unwrap_or_else(|| plugin.clone());
+            if json {
+                let line = serde_json::json!({
+                    "command": "install",
+                    "outcome": "ok",
+                    "plugin": id,
+                    "pluginId": id,
+                    "scope": scope_str(scope),
+                    "message": result.message,
+                });
+                println!("{}", serde_json::to_string(&line).unwrap_or_default());
+            } else {
+                println!("√ {}", result.message);
+            }
+            0
+        }
+        Ok(result) => {
+            if !json {
+                println!();
+            }
+            let mut message = result.message.clone();
+            if message.contains("not found in marketplace")
+                && let Some(marketplace) = plugin.split_once('@').map(|(_, m)| m)
+            {
+                message = format!(
+                    "{message}. Your local copy may be out of date — try `cometix plugin marketplace update {marketplace}`."
+                );
+            }
+            eprintln!("× Failed to install plugin \"{plugin}\": {message}");
+            1
+        }
+        Err(error) => {
+            if !json {
+                println!();
+            }
+            eprintln!("× Failed to install plugin \"{plugin}\": {error}");
+            1
+        }
+    }
+}
+
+fn parse_scope(value: &str) -> Result<PluginScope, String> {
+    match value {
+        "user" => Ok(PluginScope::User),
+        "project" => Ok(PluginScope::Project),
+        "local" => Ok(PluginScope::Local),
+        _ => Err(format!(
+            "error: option '-s, --scope <scope>' argument '{value}' is invalid. Allowed choices are user, project, local."
+        )),
+    }
+}
+
+fn scope_str(scope: PluginScope) -> &'static str {
+    match scope {
+        PluginScope::User => "user",
+        PluginScope::Project => "project",
+        PluginScope::Local => "local",
+        PluginScope::Managed => "managed",
+    }
+}
+
+async fn precheck_already(plugin: &str, scope: PluginScope) -> Option<(String, String)> {
+    let info = crate::utils::plugins::marketplace_manager::get_plugin_by_id(plugin).await?;
+    let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
+    let guard = installed.lock().unwrap();
+    let installations = guard.get("plugins")?.get(plugin)?.as_array()?;
+    let entry = installations
+        .iter()
+        .find(|entry| entry.get("scope").and_then(Value::as_str) == Some(scope_str(scope)))?;
+    let version = entry
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+
+    let location = info
+        .marketplace_install_location
+        .as_ref()
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let source = info
+        .entry
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let joined = std::path::Path::new(location).join(source);
+    let path = std::fs::canonicalize(&joined)
+        .map(|p| {
+            let s = p.to_string_lossy().into_owned();
+            s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+        })
+        .unwrap_or_else(|_| joined.to_string_lossy().into_owned());
+
+    let message = format!(
+        "Plugin \"{plugin}\" is already installed (scope: {}) — it loads in place from {path}, so edits there take effect at the next session start or /reload-plugins",
+        scope_str(scope)
+    );
+    Some((message, version))
+}
+
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .expect("plugin install runtime");
+    if crate::utils::process_runtime::runtime_handle_for_detached_work().is_none() {
+        crate::utils::process_runtime::set_process_runtime_handle(runtime.handle().clone());
+    }
+    runtime.block_on(future)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn scope_parsing_matches_official_choices() {
+        use super::*;
+        assert_eq!(parse_scope("user").unwrap(), PluginScope::User);
+        assert_eq!(parse_scope("project").unwrap(), PluginScope::Project);
+        assert_eq!(parse_scope("local").unwrap(), PluginScope::Local);
+        assert!(parse_scope("enterprise").is_err());
+    }
+}
