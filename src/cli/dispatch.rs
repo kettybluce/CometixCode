@@ -185,6 +185,12 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
         return crate::commands::purge::maybe_run_purge_cli(&config.argv);
     }
 
+    // `agents` shell: `--json` lists active sessions (empty in this build);
+    // non-JSON requires an interactive terminal.
+    if config.subcommand.as_deref() == Some("agents") {
+        return crate::commands::agents_cli::maybe_run_agents_cli(&config.argv);
+    }
+
     // `plugin list` is the first shell slice of the plugin surface. Other
     // plugin subcommands still fall through to the unimplemented guard.
     if matches!(config.subcommand.as_deref(), Some("plugin") | Some("plugins"))

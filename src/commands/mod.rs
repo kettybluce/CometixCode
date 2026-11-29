@@ -17,6 +17,7 @@ pub mod advisor;
 pub mod agents;
 pub mod auth;
 pub mod auto_mode;
+pub mod agents_cli;
 pub mod branch;
 pub mod btw;
 pub mod clear;
