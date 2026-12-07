@@ -148,6 +148,34 @@ fn unusable_icon_is_icon_invalid_warning() {
 }
 
 #[test]
+fn json_provides_lists_directory_components() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT","author":{"name":"Me"}}"#);
+    for (sub, file) in [
+        ("skills/one", "SKILL.md"),
+        ("agents", "helper.md"),
+        ("commands", "cmd.md"),
+    ] {
+        let path = dir.join(sub);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join(file), "---\nname: x\ndescription: y\n---\n\nbody\n").unwrap();
+    }
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["contents"], serde_json::json!([]));
+    assert_eq!(v["provides"]["skills"], serde_json::json!(["demo:one"]));
+    assert_eq!(v["provides"]["commands"], serde_json::json!(["demo:cmd"]));
+    assert_eq!(v["provides"]["agents"], serde_json::json!(["demo:helper"]));
+    let unread = v["hosts"]["unread"].as_array().unwrap();
+    assert_eq!(unread.len(), 2);
+    assert_eq!(unread[0]["kind"], "skills");
+    assert_eq!(unread[0]["name"], "demo:one");
+    assert_eq!(unread[0]["reason"], "process");
+    assert_eq!(unread[1]["kind"], "commands");
+    assert_eq!(unread[1]["name"], "demo:cmd");
+}
+
+#[test]
 fn short_readme_is_trivial_and_gets_install_line_advice() {
     let f = Fixture::new();
     let dir = f.plugin(r#"{"name":"demo2","version":"1.0.0","description":"Q plugin","license":"MIT","author":{"name":"Me"}}"#);

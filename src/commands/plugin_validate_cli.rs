@@ -174,6 +174,12 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     let failed = !manifest_ok || directory_failure.is_some();
     let code = if failed { 1 } else { 0 };
 
+    let (provides_skills, provides_commands, provides_agents) = if manifest_ok {
+        detect_provides(&plugin_dir, &plugin_name)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
+
     if json {
         println!(
             "{}",
@@ -186,6 +192,9 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
                 manifest_ok,
                 profile.as_deref(),
                 directory_failure,
+                &provides_skills,
+                &provides_commands,
+                &provides_agents,
             )
         );
         return code;
@@ -433,6 +442,54 @@ fn icon_is_usable(path: &Path) -> bool {
     }
 }
 
+/// Scan the plugin directory for the skills/commands/agents it provides, using
+/// the `<plugin>:<name>` ids the official validator reports.
+fn detect_provides(dir: &Path, plugin: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut skills = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir.join("skills")) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() && path.join("SKILL.md").is_file() {
+                skills.push(entry.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    skills.sort();
+    let skills: Vec<String> = skills.iter().map(|name| format!("{plugin}:{name}")).collect();
+    let commands: Vec<String> = collect_markdown(&dir.join("commands"))
+        .into_iter()
+        .map(|name| format!("{plugin}:{name}"))
+        .collect();
+    let agents: Vec<String> = collect_markdown(&dir.join("agents"))
+        .into_iter()
+        .map(|name| format!("{plugin}:{name}"))
+        .collect();
+    (skills, commands, agents)
+}
+
+/// Recursively collect markdown file ids under `dir` (path without `.md`,
+/// directories joined with `:`), sorted.
+fn collect_markdown(dir: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, &format!("{prefix}{name}:"), out);
+            } else if let Some(stem) = name.strip_suffix(".md") {
+                out.push(format!("{prefix}{stem}"));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "", &mut out);
+    out.sort();
+    out
+}
+
 fn render_json(
     target: &str,
     errors: &[(String, String, Value)],
@@ -442,6 +499,9 @@ fn render_json(
     manifest_ok: bool,
     profile: Option<&str>,
     directory_failure: Option<&str>,
+    provides_skills: &[String],
+    provides_commands: &[String],
+    provides_agents: &[String],
 ) -> String {
     let success = manifest_ok && directory_failure.is_none();
 
@@ -470,17 +530,48 @@ fn render_json(
     manifest.insert("modules".to_string(), Value::Array(vec![]));
 
     let provides = if manifest_ok {
-        json_empty_object(&[
-            "modules", "hooks", "mcpServers", "lspServers", "monitors", "skills", "commands",
-            "agents", "outputStyles", "themes", "workflows", "bin",
-        ])
+        let mut provides = Map::new();
+        for key in ["modules", "hooks", "mcpServers", "lspServers", "monitors"] {
+            provides.insert(key.to_string(), Value::Array(vec![]));
+        }
+        provides.insert(
+            "skills".to_string(),
+            Value::Array(provides_skills.iter().map(|n| Value::String(n.clone())).collect()),
+        );
+        provides.insert(
+            "commands".to_string(),
+            Value::Array(provides_commands.iter().map(|n| Value::String(n.clone())).collect()),
+        );
+        provides.insert(
+            "agents".to_string(),
+            Value::Array(provides_agents.iter().map(|n| Value::String(n.clone())).collect()),
+        );
+        for key in ["outputStyles", "themes", "workflows", "bin"] {
+            provides.insert(key.to_string(), Value::Array(vec![]));
+        }
+        Value::Object(provides)
     } else {
         Value::Null
     };
     let hosts = if manifest_ok {
         let mut hosts = Map::new();
         hosts.insert("named".to_string(), Value::Array(vec![]));
-        hosts.insert("unread".to_string(), Value::Array(vec![]));
+        let mut unread = Vec::new();
+        for name in provides_skills {
+            let mut entry = Map::new();
+            entry.insert("kind".to_string(), Value::String("skills".to_string()));
+            entry.insert("name".to_string(), Value::String(name.clone()));
+            entry.insert("reason".to_string(), Value::String("process".to_string()));
+            unread.push(Value::Object(entry));
+        }
+        for name in provides_commands {
+            let mut entry = Map::new();
+            entry.insert("kind".to_string(), Value::String("commands".to_string()));
+            entry.insert("name".to_string(), Value::String(name.clone()));
+            entry.insert("reason".to_string(), Value::String("process".to_string()));
+            unread.push(Value::Object(entry));
+        }
+        hosts.insert("unread".to_string(), Value::Array(unread));
         let mut declared = Map::new();
         declared.insert("plugin".to_string(), Value::Bool(false));
         declared.insert("servers".to_string(), Value::Array(vec![]));
@@ -545,14 +636,6 @@ fn render_json(
     root.insert("advice".to_string(), Value::Array(advice_values));
     root.insert("directory".to_string(), Value::Object(directory));
     serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default()
-}
-
-fn json_empty_object(keys: &[&str]) -> Value {
-    let mut object = Map::new();
-    for key in keys {
-        object.insert((*key).to_string(), Value::Array(vec![]));
-    }
-    Value::Object(object)
 }
 
 /// Resolve the plugin directory and the manifest path from the CLI argument,
