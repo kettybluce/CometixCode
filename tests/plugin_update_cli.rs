@@ -41,6 +41,21 @@ impl Fixture {
         assert!(self.run(&["plugin", "install", "foo@mymkt"]).status.success());
     }
 
+    /// Rewrite the source marketplace plugin's version (to exercise a real bump).
+    fn set_source_version(&self, version: &str) {
+        let path = self
+            .root
+            .join("mkt")
+            .join("foo")
+            .join(".claude-plugin")
+            .join("plugin.json");
+        fs::write(
+            path,
+            serde_json::to_vec(&json!({"name":"foo","version":version,"description":"Foo"})).unwrap(),
+        )
+        .unwrap();
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_cometix"))
             .args(args)
@@ -119,3 +134,21 @@ fn update_missing_and_no_arg() {
     assert!(!no_arg.status.success());
     assert_eq!(stderr(&no_arg).trim(), "error: missing required argument 'plugin'");
 }
+
+#[test]
+fn update_to_newer_version_installs_it() {
+    let f = Fixture::new();
+    f.seed_and_install();
+    f.set_source_version("1.1.0");
+    let out = f.run(&["plugin", "update", "foo@mymkt"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("√ Plugin \"foo\" updated from 1.0.0 to 1.1.0 for scope user. Restart to apply changes."),
+        "out={text}"
+    );
+    let raw: serde_json::Value =
+        serde_json::from_slice(&fs::read(f.home.join("plugins").join("installed_plugins.json")).unwrap()).unwrap();
+    assert_eq!(raw["plugins"]["foo@mymkt"][0]["version"], "1.1.0");
+}
+
