@@ -22,8 +22,18 @@ in a directory
 Options:
   -h, --help        Display help for command
   --json            Output the validation report as JSON (same exit codes)
-  --profile <name>  Also exit 1 when the plugin directory would refuse a
-                    submission of the plugin on a check this command runs";
+  --profile <name>  Also exit 1 when the plugin directory (the catalog that
+                    plugins are submitted to) would refuse a submission of the
+                    plugin on a check this command runs, such as a missing
+                    README, or when such a check could not be made: plugin.json
+                    lists more than 16 files for MCP servers or for hooks (16 of
+                    each are checked), or an MCP or hooks file is one these
+                    checks cannot use, such as one that is not valid JSON. With
+                    --strict, also fail on its warnings. The directory runs more
+                    checks. (choices: \"directory\")
+  --strict          Treat warnings as errors (exit 1). Use in CI to fail on
+                    unrecognized fields, missing metadata, and other issues that
+                    the runtime tolerates.";
 
 const DIRECTORY_FAILURE: &str =
     "--profile directory: the plugin directory would refuse a submission of this plugin";
@@ -52,6 +62,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         return 0;
     }
     let mut json = false;
+    let mut strict = false;
     let mut profile: Option<String> = None;
     let mut path: Option<String> = None;
     let mut index = 0;
@@ -59,6 +70,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         let arg = &args[index];
         match arg.as_str() {
             "--json" => json = true,
+            "--strict" => strict = true,
             "--profile" => {
                 index += 1;
                 profile = args.get(index).cloned();
@@ -186,7 +198,9 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     } else {
         None
     };
-    let failed = !manifest_ok || directory_failure.is_some();
+    let has_warnings = !warnings.is_empty() || findings.iter().any(|f| f.severity == "warning");
+    let strict_failure = strict && has_warnings;
+    let failed = !manifest_ok || directory_failure.is_some() || strict_failure;
     let code = if failed { 1 } else { 0 };
 
     let provides = if manifest_ok {
@@ -207,6 +221,8 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
                 manifest_ok,
                 profile.as_deref(),
                 directory_failure,
+                strict,
+                strict_failure,
                 &provides,
             )
         );
@@ -302,6 +318,8 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         println!("× Validation failed");
     } else if let Some(failure) = directory_failure {
         println!("× Validation failed ({failure})");
+    } else if strict_failure {
+        println!("× Validation failed (--strict treats warnings as errors)");
     } else if !warnings.is_empty() {
         println!("√ Validation passed with warnings");
     } else {
@@ -734,9 +752,11 @@ fn render_json(
     manifest_ok: bool,
     profile: Option<&str>,
     directory_failure: Option<&str>,
+    strict: bool,
+    strict_failure: bool,
     provides: &Provides,
 ) -> String {
-    let success = manifest_ok && directory_failure.is_none();
+    let success = manifest_ok && directory_failure.is_none() && !strict_failure;
 
     let issue = |list: &[(String, String, Value)]| -> Value {
         Value::Array(
@@ -840,7 +860,7 @@ fn render_json(
 
     let mut root = Map::new();
     root.insert("success".to_string(), Value::Bool(success));
-    root.insert("strict".to_string(), Value::Bool(false));
+    root.insert("strict".to_string(), Value::Bool(strict));
     root.insert("target".to_string(), Value::String(target.to_string()));
     root.insert("manifest".to_string(), Value::Object(manifest));
     root.insert("contents".to_string(), Value::Array(vec![]));

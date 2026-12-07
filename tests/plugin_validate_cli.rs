@@ -248,6 +248,45 @@ fn root_skill_is_reported_as_plugin_skill() {
 }
 
 #[test]
+fn strict_treats_warnings_as_errors() {
+    let f = Fixture::new();
+    // category (marketplace-only) + missing author are two manifest warnings.
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"d","category":"x"}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--strict"]);
+    assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
+    assert!(
+        stdout(&out).ends_with("× Validation failed (--strict treats warnings as errors)\n"),
+        "out={}",
+        stdout(&out)
+    );
+    let j = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--strict", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+    assert_eq!(v["success"], serde_json::json!(false));
+    assert_eq!(v["strict"], serde_json::json!(true));
+    assert_eq!(v["directory"]["failure"], serde_json::Value::Null);
+}
+
+#[test]
+fn strict_passes_when_there_are_no_warnings() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT","author":{"name":"Me"}}"#);
+    fs::write(
+        dir.join("README.md"),
+        "# demo\n\nDemo plugin that helps you automate common tasks. It reads your project files, summarizes them, and suggests improvements for your workflow. Install it with /plugin install demo --marketplace owner/repo and enjoy the results every day. It is fast, safe, and easy to configure for any team.\n",
+    )
+    .unwrap();
+    fs::write(dir.join("LICENSE"), "MIT\n").unwrap();
+    fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+    let png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0, 2, 0, 0, 0, 2, 0, 8, 6, 0, 0, 0];
+    fs::write(dir.join(".claude-plugin").join("icon.png"), &png).unwrap();
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--strict", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(0), "out={}", stdout(&out));
+    assert_eq!(v["success"], serde_json::json!(true));
+    assert_eq!(v["strict"], serde_json::json!(true));
+}
+
+#[test]
 fn short_readme_is_trivial_and_gets_install_line_advice() {
     let f = Fixture::new();
     let dir = f.plugin(r#"{"name":"demo2","version":"1.0.0","description":"Q plugin","license":"MIT","author":{"name":"Me"}}"#);
