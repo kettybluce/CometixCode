@@ -194,6 +194,22 @@ pub fn run_plugin_install(args: &[String]) -> i32 {
                     "{message}. Your local copy may be out of date — try `cometix plugin marketplace update {marketplace}`."
                 );
             }
+            if json {
+                let failure_code = if message.contains("not found in marketplace") {
+                    "not_found"
+                } else {
+                    "error"
+                };
+                let line = serde_json::json!({
+                    "command": "install",
+                    "outcome": "failed",
+                    "plugin": plugin,
+                    "scope": scope_str(scope),
+                    "message": message,
+                    "failureCode": failure_code,
+                });
+                println!("{}", serde_json::to_string(&line).unwrap_or_default());
+            }
             eprintln!("× Failed to install plugin \"{plugin}\": {message}");
             1
         }

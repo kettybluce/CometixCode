@@ -409,7 +409,17 @@ fn uninstall_output(
             object.insert("command".to_string(), Value::String("uninstall".to_string()));
             object.insert("outcome".to_string(), Value::String("failed".to_string()));
             object.insert("plugin".to_string(), Value::String(input.to_string()));
+            object.insert(
+                "scope".to_string(),
+                Value::String(scope_str(requested_scope).to_string()),
+            );
             object.insert("message".to_string(), Value::String(result.message.clone()));
+            let failure_code = if result.message.contains("not found in installed plugins") {
+                "not_installed"
+            } else {
+                "error"
+            };
+            object.insert("failureCode".to_string(), Value::String(failure_code.to_string()));
             let line = serde_json::to_string(&Value::Object(object)).unwrap_or_default();
             (format!("{line}\n"), human, 1)
         } else {

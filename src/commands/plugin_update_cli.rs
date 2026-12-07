@@ -111,6 +111,23 @@ pub fn run_plugin_update(args: &[String]) -> i32 {
     };
 
     if !result.success {
+        if json {
+            let failure_code = if result.message.contains("not found") {
+                "not_found"
+            } else {
+                "error"
+            };
+            let id = result.plugin_id.clone().unwrap_or_else(|| plugin.clone());
+            let line = serde_json::json!({
+                "command": "update",
+                "outcome": "failed",
+                "plugin": id,
+                "pluginId": id,
+                "message": result.message,
+                "failureCode": failure_code,
+            });
+            println!("{}", serde_json::to_string(&line).unwrap_or_default());
+        }
         eprintln!("× Failed to update plugin \"{plugin}\": {}", result.message);
         return 1;
     }
