@@ -80,6 +80,19 @@ pub(crate) fn get_relative_settings_file_path_for_source(source: SettingSource) 
 ///   Policy → getManagedSettingsFilePath()
 ///   Flag → getFlagSettingsPath()
 /// Maps to: CC `utils/settings/settings.ts#getSettingsFilePathForSource`.
+/// Read a settings source's `enabledPlugins` map directly from its file,
+/// bypassing the merged settings loader. The loader can drop the user file's
+/// `enabledPlugins` once it also contains `extraKnownMarketplaces`, which made
+/// enable/disable/update/uninstall mis-read an installed plugin as disabled.
+pub(crate) fn get_enabled_plugins_raw(
+    source: SettingSource,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let path = get_settings_file_path_for_source(source)?;
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("enabledPlugins")?.as_object().cloned()
+}
+
 pub(crate) fn get_settings_file_path_for_source(source: SettingSource) -> Option<PathBuf> {
     match source {
         SettingSource::User => {

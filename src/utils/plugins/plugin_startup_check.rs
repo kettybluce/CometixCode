@@ -22,10 +22,7 @@ pub fn get_plugin_editable_scopes() -> IndexMap<String, String> {
         ("local", SettingSource::Local),
         ("flag", SettingSource::Flag),
     ] {
-        if let Some(entries) = crate::utils::settings::get_settings_for_source(source)
-            .and_then(|s| s.enabled_plugins)
-            .and_then(|v| v.as_object().cloned())
-        {
+        if let Some(entries) = crate::utils::settings::get_enabled_plugins_raw(source) {
             for (id, value) in entries {
                 if !id.contains('@') {
                     continue;

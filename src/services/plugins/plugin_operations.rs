@@ -14,7 +14,7 @@ use crate::utils::plugins::{
     schemas::{PluginManifest, PluginScope},
 };
 use crate::utils::settings::{
-    constants::SettingSource, get_settings_for_source, update_settings_for_source,
+    constants::SettingSource, get_settings_for_source, get_enabled_plugins_raw, update_settings_for_source,
 };
 use serde_json::{Map, Value};
 use std::path::Path;
@@ -60,9 +60,8 @@ pub fn get_project_path_for_scope(scope: PluginScope) -> Option<String> {
 }
 /// Maps to: CC pluginOperations.ts:128-132#isPluginEnabledAtProjectScope.
 pub fn is_plugin_enabled_at_project_scope(id: &str) -> bool {
-    get_settings_for_source(SettingSource::Project)
-        .and_then(|s| s.enabled_plugins)
-        .is_some_and(|v| v[id] == Value::Bool(true))
+    get_enabled_plugins_raw(SettingSource::Project)
+        .is_some_and(|v| v.get(id) == Some(&Value::Bool(true)))
 }
 /// Maps to: CC pluginOperations.ts:146-170 result types.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -88,9 +87,7 @@ pub struct PluginUpdateResult {
 fn find_plugin_in_settings(plugin: &str) -> Option<(String, PluginScope)> {
     for scope in [PluginScope::Local, PluginScope::Project, PluginScope::User] {
         let entries =
-            get_settings_for_source(SettingSource::from(scope_to_setting_source(scope).unwrap()))
-                .and_then(|s| s.enabled_plugins)
-                .and_then(|v| v.as_object().cloned())
+            get_enabled_plugins_raw(SettingSource::from(scope_to_setting_source(scope).unwrap()))
                 .unwrap_or_default();
         for key in entries.keys() {
             if if plugin.contains('@') {
@@ -286,11 +283,7 @@ pub async fn uninstall_plugin_op(
         .chain(loaded.disabled)
         .collect::<Vec<_>>();
     let source = SettingSource::from(scope_to_setting_source(scope).unwrap());
-    let settings = get_settings_for_source(source);
-    let entries = settings
-        .and_then(|s| s.enabled_plugins)
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let entries = get_enabled_plugins_raw(source).unwrap_or_default();
     let (id, name) = if let Some(found) = find_plugin_by_identifier(plugin, &all) {
         (
             entries
@@ -400,10 +393,7 @@ pub async fn set_plugin_enabled_op(
 ) -> anyhow::Result<PluginOperationResult> {
     let operation = if enabled { "enable" } else { "disable" };
     if crate::plugins::builtin_plugins::is_builtin_plugin_id(plugin) {
-        let mut entries = get_settings_for_source(SettingSource::User)
-            .and_then(|s| s.enabled_plugins)
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
+        let mut entries = get_enabled_plugins_raw(SettingSource::User).unwrap_or_default();
         entries.insert(plugin.into(), Value::Bool(enabled));
         if let Err(error) = update_settings_for_source(
             SettingSource::User,
@@ -463,10 +453,7 @@ pub async fn set_plugin_enabled_op(
         });
     }
     let source = SettingSource::from(scope_to_setting_source(resolved).unwrap());
-    let mut entries = get_settings_for_source(source)
-        .and_then(|s| s.enabled_plugins)
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let mut entries = get_enabled_plugins_raw(source).unwrap_or_default();
     let value = entries.get(&id);
     let precedence = |scope| match scope {
         PluginScope::User => 0,
@@ -522,10 +509,7 @@ pub async fn set_plugin_enabled_op(
     };
     // CC rereads after the awaited reverse-dependent lookup; preserve edits
     // made while loadAllPlugins was pending instead of writing the guard snapshot.
-    let mut entries = get_settings_for_source(source)
-        .and_then(|s| s.enabled_plugins)
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default();
+    let mut entries = get_enabled_plugins_raw(source).unwrap_or_default();
     entries.insert(id.clone(), Value::Bool(enabled));
     if let Err(error) = update_settings_for_source(
         source,
