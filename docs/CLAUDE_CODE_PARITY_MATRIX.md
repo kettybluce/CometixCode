@@ -145,7 +145,7 @@
 | `attach/logs/stop/kill/rm` | 后台 session 生命周期 | 缺失（`--help` 文案已对齐；执行需后台 supervisor） |
 | `setup-token` | 长期 OAuth token 输出 | 缺失（`--help` 文案已与官方对齐；执行需订阅账户 OAuth） |
 | `ultrareview` | cloud multi-agent review、`--json/--post/--timeout` | 入口存在但被 `ultrareview_enabled() -> false` 隐藏；顶层 `--help` 文案已对齐，执行需云端 |
-| `daemon` | supervisor `logs/run/status/stop` | 缺失 |
+| `daemon` | supervisor `logs/run/status/stop` | 缺失（`--help` 文案已与官方逐字节对齐；执行需 supervisor 生命周期） |
 
 ## 二、会话、后台、worktree、cloud
 

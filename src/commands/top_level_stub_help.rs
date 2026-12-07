@@ -79,6 +79,29 @@ Options:
                        you trust: the folder's git configuration and Claude Code
                        project settings can run programs";
 
+const DAEMON: &str = "Usage: cometix daemon [subcommand] [options]
+
+Service lifecycle:
+  run [json-path]   Run the supervisor in the foreground (default when piped)
+  status            Show daemon pid, version, uptime
+  logs              Tail the daemon log (Ctrl-C to stop)
+  uninstall         Remove the background service (launchctl/systemd)
+  stop              Shut down the supervisor and terminate background sessions
+                      --any           also stop a transient (non-service) daemon
+                      --keep-workers  leave detached sessions running
+
+  Service install is disabled in this version \u{2014} the daemon runs on demand and
+  exits once no client is connected and no background session is running.
+
+  Idle background sessions usually stop after about an hour. A session you
+  moved to the background with \u{2190} before typing anything usually stops after
+  about 5 minutes, or right away if you exit agent view.
+
+Options:
+  --json-path <p>   Config file (default: ~/.claude/daemon.json)
+  --log-file <p>    Log file (default: ~/.claude/daemon.log)
+  --help, -h        Show this help";
+
 fn help_for(command: &str) -> Option<&'static str> {
     match command {
         "install" => Some(INSTALL),
@@ -91,6 +114,7 @@ fn help_for(command: &str) -> Option<&'static str> {
         "rm" => Some(RM),
         "respawn" => Some(RESPAWN),
         "ultrareview" => Some(ULTRAREVIEW),
+        "daemon" => Some(DAEMON),
         _ => None,
     }
 }

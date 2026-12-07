@@ -55,6 +55,7 @@ fn background_and_review_commands_print_help() {
         (["rm", "--help"], "Usage: cometix rm <id>"),
         (["respawn", "--help"], "Usage: cometix respawn <id>|--all"),
         (["ultrareview", "--help"], "Usage: cometix ultrareview [target] [options]"),
+        (["daemon", "--help"], "Usage: cometix daemon [subcommand] [options]"),
     ] {
         let out = run(&args);
         assert_eq!(out.status.code(), Some(0), "args={args:?}");
