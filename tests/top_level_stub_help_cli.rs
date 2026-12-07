@@ -19,6 +19,10 @@ fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
 #[test]
 fn stub_commands_print_real_help_and_exit_zero() {
     for (args, expected_usage) in [
@@ -54,6 +58,23 @@ fn remote_control_help_is_available_and_aliased() {
     assert!(text.contains("USAGE\n  cometix remote-control [options]"), "out={text}");
     let alias = run(&["rc", "--help"]);
     assert_eq!(stdout(&alias), text);
+}
+
+#[test]
+fn missing_required_argument_prints_usage_to_stderr() {
+    for (command, usage) in [
+        ("attach", "Usage: cometix attach <id|name>"),
+        ("logs", "Usage: cometix logs <id|name>"),
+        ("stop", "Usage: cometix stop <id>"),
+        ("kill", "Usage: cometix stop <id>"),
+        ("rm", "Usage: cometix rm <id> [--discard-unpushed <commit>@<worktree-id>] [--force-remove-worktree <worktree-id>]"),
+        ("respawn", "usage: cometix respawn <id>|--all"),
+    ] {
+        let out = run(&[command]);
+        assert_eq!(out.status.code(), Some(1), "command={command}");
+        assert_eq!(stderr(&out).trim(), usage, "command={command}");
+        assert!(stdout(&out).is_empty(), "command={command}");
+    }
 }
 
 #[test]

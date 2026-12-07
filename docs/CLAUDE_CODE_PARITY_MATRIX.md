@@ -141,8 +141,8 @@
 | `install` | `stable/latest/version`, `--force` | 缺失（`--help` 文案已与官方对齐；执行需下载原生构建） |
 | `purge` | 项目数据清理、`--dry-run/-y/-i/--all` | 已实现：删除项目 transcripts/memory 目录与 `~/.claude.json` 的 `projects[path]` 条目；支持 `[path]`（默认 cwd git root）、`--all`（整 projects 目录+全部条目）、`--dry-run`、`-y/--yes`、`-i/--interactive` 及无 `-y` 时的单次确认/`Aborted.`。输出 envelope、item 计数、错误文案（unknown option / too many arguments / `Cannot specify both a path and --all.` / no-state）与原版逐字节一致。8 项真实二进制验收 + 5 项单元测试。file-history 与 tasks 目录实测原版也未删除，按实测行为对齐。2.1.332 复验：空态提示为 `No Claude Code project data found for <path> under <cfg>.`（data，非 state）已对齐 |
 | `remote-control`/`rc` | server mode、命名、恢复 | 缺失（`--help` 文案已与官方逐字节对齐，含 DESCRIPTION/NOTES；执行需订阅账户与常驻 server） |
-| `respawn` | 指定 session 或 `--all` | 缺失（`--help` 文案已对齐；执行需后台 supervisor） |
-| `attach/logs/stop/kill/rm` | 后台 session 生命周期 | 缺失（`--help` 文案已对齐；执行需后台 supervisor） |
+| `respawn` | 指定 session 或 `--all` | 缺失（`--help` 文案已对齐；执行需后台 supervisor，缺参 `usage:` 错误亦对齐） |
+| `attach/logs/stop/kill/rm` | 后台 session 生命周期 | 缺失（`--help` 文案已对齐；执行需后台 supervisor，缺参 usage 错误亦对齐） |
 | `setup-token` | 长期 OAuth token 输出 | 缺失（`--help` 文案已与官方对齐；执行需订阅账户 OAuth） |
 | `ultrareview` | cloud multi-agent review、`--json/--post/--timeout` | 入口存在但被 `ultrareview_enabled() -> false` 隐藏；顶层 `--help` 文案已对齐，执行需云端 |
 | `daemon` | supervisor `logs/run/status/stop` | 缺失（`--help` 文案已与官方逐字节对齐；执行需 supervisor 生命周期） |

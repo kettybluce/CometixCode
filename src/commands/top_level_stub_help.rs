@@ -124,24 +124,57 @@ fn help_for(command: &str) -> Option<&'static str> {
     }
 }
 
-/// If `argv` is `<stub-command> ... --help`, print that command's help and
-/// return `Some(0)`. Returns `None` for anything else (so dispatch continues).
-pub fn maybe_run(argv: &[String]) -> Option<i32> {
-    let has_help = argv.iter().any(|arg| arg == "-h" || arg == "--help");
-    if !has_help {
-        return None;
+/// One-line usage the official CLI prints to stderr when a required argument is
+/// missing (note `respawn` uses a lowercase `usage:` prefix).
+fn missing_arg_usage(command: &str) -> Option<&'static str> {
+    match command {
+        "attach" => Some("Usage: cometix attach <id|name>"),
+        "logs" => Some("Usage: cometix logs <id|name>"),
+        "stop" | "kill" => Some("Usage: cometix stop <id>"),
+        "rm" => Some("Usage: cometix rm <id> [--discard-unpushed <commit>@<worktree-id>] [--force-remove-worktree <worktree-id>]"),
+        "respawn" => Some("usage: cometix respawn <id>|--all"),
+        _ => None,
     }
+}
+
+/// If `argv` is `<stub-command> ... --help`, print that command's help; if it is
+/// a stub command missing a required argument, print the official usage line to
+/// stderr. Returns `Some(code)` when it handled the invocation.
+pub fn maybe_run(argv: &[String]) -> Option<i32> {
     let command = argv
         .iter()
         .skip(1)
         .find(|arg| !arg.starts_with('-'))?
         .as_str();
-    let text = match command {
-        "remote-control" | "rc" => REMOTE_CONTROL.replace("claude", "cometix"),
-        _ => help_for(command)?.to_string(),
+    let rest: Vec<&String> = {
+        let index = argv.iter().position(|arg| arg == command).unwrap_or(0);
+        argv.iter().skip(index + 1).collect()
     };
-    println!("{text}");
-    Some(0)
+
+    if argv.iter().any(|arg| arg == "-h" || arg == "--help") {
+        let text = match command {
+            "remote-control" | "rc" => REMOTE_CONTROL.replace("claude", "cometix"),
+            _ => help_for(command)?.to_string(),
+        };
+        println!("{text}");
+        return Some(0);
+    }
+
+    if let Some(usage) = missing_arg_usage(command) {
+        let has_positional = rest.iter().any(|arg| !arg.starts_with('-'));
+        let has_all = rest.iter().any(|arg| arg.as_str() == "--all");
+        let missing = if command == "respawn" {
+            !has_positional && !has_all
+        } else {
+            !has_positional
+        };
+        if missing {
+            eprintln!("{usage}");
+            return Some(1);
+        }
+    }
+
+    None
 }
 
 #[cfg(test)]
