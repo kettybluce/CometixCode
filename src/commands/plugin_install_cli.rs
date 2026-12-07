@@ -58,6 +58,7 @@ pub fn run_plugin_install(args: &[String]) -> i32 {
     let mut json = false;
     let mut scope = PluginScope::User;
     let mut plugin: Option<String> = None;
+    let mut configs: Vec<(String, String)> = Vec::new();
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
@@ -89,12 +90,25 @@ pub fn run_plugin_install(args: &[String]) -> i32 {
                     }
                 };
             }
-            // Value-taking options parsed but not applied locally.
-            "--config" | "--accept-command" | "--marketplace" | "--registry" => {
+            // `--config key=value` sets a userConfig option (repeatable); the
+            // other value-taking options are parsed but not applied.
+            "--config" => {
+                index += 1;
+                if let Some(value) = args.get(index)
+                    && let Some((key, val)) = value.split_once('=')
+                {
+                    configs.push((key.to_string(), val.to_string()));
+                }
+            }
+            "--accept-command" | "--marketplace" | "--registry" => {
                 index += 1;
             }
-            other if other.starts_with("--config=")
-                || other.starts_with("--accept-command=")
+            other if other.starts_with("--config=") => {
+                if let Some((key, val)) = other["--config=".len()..].split_once('=') {
+                    configs.push((key.to_string(), val.to_string()));
+                }
+            }
+            other if other.starts_with("--accept-command=")
                 || other.starts_with("--marketplace=")
                 || other.starts_with("--registry=") => {}
             other if other.starts_with('-') => {
@@ -147,6 +161,9 @@ pub fn run_plugin_install(args: &[String]) -> i32 {
     match block_on(install_plugin_op(&plugin, scope)) {
         Ok(result) if result.success => {
             let id = result.plugin_id.clone().unwrap_or_else(|| plugin.clone());
+            if !configs.is_empty() {
+                apply_install_configs(&id, &configs);
+            }
             if json {
                 let line = serde_json::json!({
                     "command": "install",
@@ -259,6 +276,52 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         crate::utils::process_runtime::set_process_runtime_handle(runtime.handle().clone());
     }
     runtime.block_on(future)
+}
+
+/// Apply `--config key=value` pairs to a freshly installed plugin's `userConfig`
+/// (merged over any existing values) via the same storage the configure flow
+/// uses. Unknown keys and plugins without `userConfig` are ignored.
+fn apply_install_configs(id: &str, configs: &[(String, String)]) {
+    let install_path = {
+        let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
+        let guard = installed.lock().unwrap();
+        guard
+            .get("plugins")
+            .and_then(|plugins| plugins.get(id))
+            .and_then(Value::as_array)
+            .and_then(|installs| installs.first())
+            .and_then(|entry| entry.get("installPath"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let Some(install_path) = install_path else {
+        return;
+    };
+    let Some(schema) = std::fs::read_to_string(
+        std::path::Path::new(&install_path)
+            .join(".claude-plugin")
+            .join("plugin.json"),
+    )
+    .ok()
+    .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    .and_then(|manifest| manifest.get("userConfig").and_then(Value::as_object).cloned())
+    else {
+        return;
+    };
+    if schema.is_empty() {
+        return;
+    }
+    let mut merged = crate::utils::plugins::plugin_options_storage::load_plugin_options(id);
+    for (key, value) in configs {
+        if schema.contains_key(key) {
+            merged.insert(key.clone(), Value::String(value.clone()));
+        }
+    }
+    let _ = crate::utils::plugins::plugin_options_storage::save_plugin_options(
+        id,
+        &merged,
+        &Value::Object(schema),
+    );
 }
 
 /// The official "… userConfig options not yet set …" note shown after a fresh

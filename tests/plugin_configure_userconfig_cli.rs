@@ -21,7 +21,7 @@ impl Fixture {
         Self { root, home }
     }
 
-    fn install(&self) -> Output {
+    fn add_marketplace(&self) {
         let src = self.root.join("mkt");
         fs::create_dir_all(src.join(".claude-plugin")).unwrap();
         fs::create_dir_all(src.join("foo").join(".claude-plugin")).unwrap();
@@ -32,6 +32,10 @@ impl Fixture {
         )
         .unwrap();
         assert!(self.run(&["plugin", "marketplace", "add", &src.to_string_lossy()], None).status.success());
+    }
+
+    fn install(&self) -> Output {
+        self.add_marketplace();
         self.run(&["plugin", "install", "foo@mymkt"], None)
     }
 
@@ -115,6 +119,27 @@ fn install_notes_unset_user_config_then_configure_lists_and_saves() {
     assert_eq!(v2["unconfigured"], json!(["verbose"]));
 
     // Persisted under settings.pluginConfigs.
+    let settings: Value = serde_json::from_slice(&fs::read(f.home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(settings["pluginConfigs"]["foo@mymkt"]["options"]["apiKey"], "K1");
+    assert_eq!(settings["pluginConfigs"]["foo@mymkt"]["options"]["mode"], "slow");
+}
+
+#[test]
+fn install_with_config_applies_values_and_reduces_notice() {
+    let f = Fixture::new();
+    f.add_marketplace();
+    let out = f.run(
+        &["plugin", "install", "foo@mymkt", "--config", "apiKey=K1", "--config", "mode=slow"],
+        None,
+    );
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("√ Successfully installed plugin: foo@mymkt (scope: user)"), "out={text}");
+    // One option (verbose) remains unset.
+    assert!(
+        text.contains("1 userConfig option not yet set — run /plugin configure foo@mymkt in CometixCode"),
+        "out={text}"
+    );
     let settings: Value = serde_json::from_slice(&fs::read(f.home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["pluginConfigs"]["foo@mymkt"]["options"]["apiKey"], "K1");
     assert_eq!(settings["pluginConfigs"]["foo@mymkt"]["options"]["mode"], "slow");
