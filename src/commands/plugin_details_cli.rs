@@ -57,7 +57,9 @@ pub fn run_plugin_details(args: &[String]) -> i32 {
             .map(PathBuf::from)
     });
     let Some((id, install_path)) = id.zip(install_path) else {
-        eprintln!("Plugin \"{name}\" is not installed.");
+        println!(
+            "Plugin \"{name}\" not found. Run `cometix plugin list` to see installed plugins, or pass --plugin-dir <path> to load one from disk."
+        );
         return 1;
     };
     drop(guard);

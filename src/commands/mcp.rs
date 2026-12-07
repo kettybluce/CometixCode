@@ -154,7 +154,12 @@ pub fn maybe_run_mcp_cli(argv: &[String]) -> Option<i32> {
         "list" => Some(match run_mcp_list_cli(args) {
             Ok(()) => 0,
             Err(error) => {
-                eprintln!("Error: {error}");
+                let text = error.to_string();
+                if text.starts_with("error:") {
+                    eprintln!("{error}");
+                } else {
+                    eprintln!("Error: {error}");
+                }
                 1
             }
         }),
@@ -618,6 +623,9 @@ fn print_mcp_get_details(
 }
 
 fn run_mcp_get_cli(args: &[String]) -> anyhow::Result<()> {
+    if let Some(flag) = args.iter().find(|arg| arg.starts_with('-')) {
+        anyhow::bail!("error: unknown option '{flag}'");
+    }
     // The official CLI takes the first positional as the name and ignores any
     // extra positionals; only a missing name is an error.
     let Some(name) = args.first() else {
@@ -692,8 +700,11 @@ fn run_mcp_reset_project_choices_cli(args: &[String]) -> anyhow::Result<()> {
 }
 
 fn run_mcp_list_cli(args: &[String]) -> anyhow::Result<()> {
-    if !args.is_empty() {
-        anyhow::bail!("unexpected argument '{}'; usage: cometix mcp list", args[0]);
+    if let Some(flag) = args.iter().find(|arg| arg.starts_with('-')) {
+        anyhow::bail!("error: unknown option '{flag}'");
+    }
+    if let Some(extra) = args.first() {
+        anyhow::bail!("error: unexpected argument '{extra}'");
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()

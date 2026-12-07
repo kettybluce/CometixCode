@@ -100,6 +100,9 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
 
     let (plugin_dir, manifest_path) = resolve_paths(&path);
     let manifest_display = manifest_path.display().to_string();
+    // A non-existent target is reported as a missing manifest and the directory
+    // checks are skipped (matching the official CLI).
+    let manifest_missing = !manifest_path.exists();
 
     let manifest_str = manifest_path.to_string_lossy().into_owned();
     let mut errors: Vec<(String, String, Value)> = Vec::new();
@@ -250,6 +253,17 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
             println!("  > {path}: {message}");
         }
         println!();
+    }
+
+    // A missing manifest target stops here: the official CLI prints the manifest
+    // error and the verdict without running the directory checks.
+    if manifest_missing {
+        if manifest_ok {
+            println!("√ Validation passed");
+        } else {
+            println!("× Validation failed");
+        }
+        return code;
     }
 
     let problems: Vec<&Finding> = findings.iter().filter(|f| f.severity == "error").collect();
@@ -885,6 +899,11 @@ fn resolve_paths(argument: &str) -> (PathBuf, PathBuf) {
     let text = absolute.to_string_lossy().into_owned();
     let stripped = text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
     let absolute = PathBuf::from(stripped);
+    // A non-existent path is treated as the manifest target itself (official
+    // prints `Validating plugin manifest: <path>` and `File not found: <path>`).
+    if !absolute.exists() {
+        return (absolute.clone(), absolute);
+    }
     if absolute.file_name().and_then(|name| name.to_str()) == Some("plugin.json") {
         let manifest = absolute.clone();
         let dir = manifest

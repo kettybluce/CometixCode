@@ -135,5 +135,10 @@ fn details_not_installed() {
     f.seed();
     let out = f.run(&["plugin", "details", "nope@mymkt"]);
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("is not installed"), "stderr={}", stderr(&out));
+    assert!(
+        stdout(&out).contains("Plugin \"nope@mymkt\" not found. Run `cometix plugin list`"),
+        "stdout={}",
+        stdout(&out)
+    );
+    assert!(stderr(&out).is_empty(), "stderr={}", stderr(&out));
 }
