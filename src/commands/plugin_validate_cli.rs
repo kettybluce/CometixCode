@@ -2,14 +2,15 @@
 //!
 //! Maps to: CC `plugin validate <path>`. Manifest diagnostics come from the
 //! ported `utils::plugins::validate_plugin::validate_plugin_manifest` engine;
-//! the "plugin directory checks" section (README/LICENSE/icon) and the verdict
-//! are rendered here. Human and `--json` output for a freshly-created plugin
-//! match the official 2.1.332 CLI byte-for-byte, and `--profile directory`
-//! makes blocking directory problems fatal (as official).
+//! the "plugin directory checks" section (README/LICENSE/icon), the README
+//! install-line "advice", and the verdict are rendered here. For a freshly
+//! created plugin (and the README length/advice cases) the human and `--json`
+//! output match the official 2.1.332 CLI byte-for-byte, and `--profile
+//! directory` makes blocking directory problems fatal (as official).
 //!
 //! Boundaries (documented): plugins with components (skills/agents/…, non-empty
-//! `contents`/`provides`), the README word-count/install-line advice and image
-//! validity checks, and other directory checks are not implemented yet.
+//! `contents`/`provides`), image-validity (`ICON_INVALID`) and other directory
+//! checks are not implemented yet.
 
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -27,48 +28,24 @@ Options:
 
 const DIRECTORY_FAILURE: &str =
     "--profile directory: the plugin directory would refuse a submission of this plugin";
+const MIN_README_WORDS: usize = 40;
 
 struct Finding {
     code: &'static str,
-    title: &'static str,
+    title: String,
     severity: &'static str,
     blocking: bool,
-    file: &'static str,
-    field: &'static str,
-    message: &'static str,
-    fix: &'static str,
+    file: String,
+    field: String,
+    message: String,
+    fix: String,
 }
 
-const README: Finding = Finding {
-    code: "README_MISSING",
-    title: "README missing",
-    severity: "error",
-    blocking: true,
-    file: "README.md",
-    field: "",
-    message: "This plugin has no README.md. People who install it and the directory's automated review read the README to learn what it does; the first line of a README in the plugin folder also stands in as the listing summary when plugin.json has no description.",
-    fix: "Add a README.md to the plugin folder describing what the plugin does, how to use it, and any setup it needs, in at least 40 words. A README at the repository root also counts for a plugin in a sub-folder.",
-};
-const LICENSE: Finding = Finding {
-    code: "LICENSE_MISSING",
-    title: "License missing",
-    severity: "error",
-    blocking: true,
-    file: "LICENSE",
-    field: "",
-    message: "This plugin has no LICENSE file and plugin.json has no `license`. The directory requires one of them.",
-    fix: "Add a LICENSE file to the plugin folder, or set `license` (an SPDX id) in plugin.json. A LICENSE at the repository root also counts for a plugin in a sub-folder.",
-};
-const ICON: Finding = Finding {
-    code: "ICON_MISSING",
-    title: "No icon",
-    severity: "warning",
-    blocking: false,
-    file: ".claude-plugin/plugin.json",
-    field: "icon",
-    message: "No icon found in the plugin. The validator looked for `icon` in plugin.json and for a file at .claude-plugin/icon.png or .svg, assets/icon.png or .svg, or a similar path.",
-    fix: "Add a square PNG to the plugin folder at .claude-plugin/icon.png, or set `icon` in plugin.json to the path of a square PNG or JPEG in the plugin: 512 to 2048 px on each side, under 2 MB. SVG and WebP are not accepted. That file may become the listing icon only once: the first time the plugin is saved or submitted in the developer portal. Adding or changing it later does not change the icon.",
-};
+struct Advice {
+    file: String,
+    message: String,
+    install_line: String,
+}
 
 pub fn run_plugin_validate(args: &[String]) -> i32 {
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
@@ -121,16 +98,8 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     });
     match validated {
         Some(Ok(result)) => {
-            errors = result
-                .errors
-                .into_iter()
-                .map(|e| (e.path, e.message, Value::Null))
-                .collect();
-            warnings = result
-                .warnings
-                .into_iter()
-                .map(|w| (w.path, w.message, Value::Null))
-                .collect();
+            errors = result.errors.into_iter().map(|e| (e.path, e.message, Value::Null)).collect();
+            warnings = result.warnings.into_iter().map(|w| (w.path, w.message, Value::Null)).collect();
         }
         Some(Err(error)) => errors.push(("file".to_string(), error.to_string(), Value::Null)),
         None => errors.push((
@@ -144,7 +113,14 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .unwrap_or(Value::Null);
-    let has_readme = plugin_dir.join("README.md").is_file();
+    let plugin_name = manifest_value
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let readme_path = plugin_dir.join("README.md");
+    let readme = std::fs::read_to_string(&readme_path).ok();
+    let has_readme = readme.is_some();
     let has_license = plugin_dir.join("LICENSE").is_file()
         || plugin_dir.join("LICENSE.md").is_file()
         || plugin_dir.join("LICENCE").is_file()
@@ -158,16 +134,37 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         .is_some_and(|value| !value.is_empty())
         || icon_file_present(&plugin_dir);
 
-    let mut findings: Vec<&Finding> = Vec::new();
-    if !has_readme {
-        findings.push(&README);
+    let mut findings: Vec<Finding> = Vec::new();
+    match &readme {
+        None => findings.push(readme_missing()),
+        Some(text) => {
+            let words = text.split_whitespace().count();
+            if words < MIN_README_WORDS {
+                findings.push(readme_trivial(words));
+            }
+        }
     }
     if !has_license {
-        findings.push(&LICENSE);
+        findings.push(license_missing());
     }
     if !has_icon {
-        findings.push(&ICON);
+        findings.push(icon_missing());
     }
+
+    let mut advice: Vec<Advice> = Vec::new();
+    if let Some(text) = &readme
+        && !plugin_name.is_empty()
+        && !readme_has_install_line(text, &plugin_name)
+    {
+        advice.push(Advice {
+            file: readme_path.display().to_string(),
+            message: format!(
+                "This README has no line that installs \"{plugin_name}\" from a marketplace. Add the install line, which works in one step on Claude Code 2.1.275 or later. Validate the folder that holds its marketplace.json to have <owner>/<repo> filled in, and the name its marketplace lists it under."
+            ),
+            install_line: format!("/plugin install {plugin_name} --marketplace <owner>/<repo>"),
+        });
+    }
+
     let blocking_problem = findings.iter().any(|finding| finding.blocking);
     let manifest_ok = errors.is_empty();
     let directory_failure = if directory_profile && blocking_problem {
@@ -186,6 +183,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
                 &errors,
                 &warnings,
                 &findings,
+                &advice,
                 manifest_ok,
                 profile.as_deref(),
                 directory_failure,
@@ -217,16 +215,9 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         println!();
     }
 
-    let problems: Vec<&Finding> = findings
-        .iter()
-        .copied()
-        .filter(|finding| finding.severity == "error")
-        .collect();
-    let directory_warnings: Vec<&Finding> = findings
-        .iter()
-        .copied()
-        .filter(|finding| finding.severity == "warning")
-        .collect();
+    let problems: Vec<&Finding> = findings.iter().filter(|f| f.severity == "error").collect();
+    let directory_warnings: Vec<&Finding> =
+        findings.iter().filter(|f| f.severity == "warning").collect();
 
     println!(
         "Plugin directory checks for {}. The plugin directory is the catalog that plugins are submitted to; this is a subset of what it runs.",
@@ -263,6 +254,15 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     }
     println!("The directory also runs a safety scan and a policy review that this command does not.");
     println!();
+    if !advice.is_empty() {
+        println!("i Advice (does not change the verdict):");
+        println!();
+        for advice in &advice {
+            println!("  > {}: {}", advice.file, advice.message);
+            println!("      {}", advice.install_line);
+        }
+        println!();
+    }
 
     if !manifest_ok {
         println!("× Validation failed");
@@ -276,11 +276,72 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     code
 }
 
+fn readme_missing() -> Finding {
+    Finding {
+        code: "README_MISSING",
+        title: "README missing".to_string(),
+        severity: "error",
+        blocking: true,
+        file: "README.md".to_string(),
+        field: String::new(),
+        message: "This plugin has no README.md. People who install it and the directory's automated review read the README to learn what it does; the first line of a README in the plugin folder also stands in as the listing summary when plugin.json has no description.".to_string(),
+        fix: "Add a README.md to the plugin folder describing what the plugin does, how to use it, and any setup it needs, in at least 40 words. A README at the repository root also counts for a plugin in a sub-folder.".to_string(),
+    }
+}
+
+fn readme_trivial(words: usize) -> Finding {
+    Finding {
+        code: "README_TRIVIAL",
+        title: "README too short or couldn\u{2019}t be read".to_string(),
+        severity: "error",
+        blocking: true,
+        file: "README.md".to_string(),
+        field: String::new(),
+        message: format!("README has {words} words; at least 40 are required so the listing has a usable description."),
+        fix: "Add a few sentences on what the plugin does, how to use it and any setup it needs: at least 40 words in all.".to_string(),
+    }
+}
+
+fn license_missing() -> Finding {
+    Finding {
+        code: "LICENSE_MISSING",
+        title: "License missing".to_string(),
+        severity: "error",
+        blocking: true,
+        file: "LICENSE".to_string(),
+        field: String::new(),
+        message: "This plugin has no LICENSE file and plugin.json has no `license`. The directory requires one of them.".to_string(),
+        fix: "Add a LICENSE file to the plugin folder, or set `license` (an SPDX id) in plugin.json. A LICENSE at the repository root also counts for a plugin in a sub-folder.".to_string(),
+    }
+}
+
+fn icon_missing() -> Finding {
+    Finding {
+        code: "ICON_MISSING",
+        title: "No icon".to_string(),
+        severity: "warning",
+        blocking: false,
+        file: ".claude-plugin/plugin.json".to_string(),
+        field: "icon".to_string(),
+        message: "No icon found in the plugin. The validator looked for `icon` in plugin.json and for a file at .claude-plugin/icon.png or .svg, assets/icon.png or .svg, or a similar path.".to_string(),
+        fix: "Add a square PNG to the plugin folder at .claude-plugin/icon.png, or set `icon` in plugin.json to the path of a square PNG or JPEG in the plugin: 512 to 2048 px on each side, under 2 MB. SVG and WebP are not accepted. That file may become the listing icon only once: the first time the plugin is saved or submitted in the developer portal. Adding or changing it later does not change the icon.".to_string(),
+    }
+}
+
+/// Whether the README already contains an install line for this plugin.
+fn readme_has_install_line(text: &str, name: &str) -> bool {
+    text.lines().any(|line| {
+        let lower = line.to_lowercase();
+        lower.contains("plugin install") && line.contains(name)
+    })
+}
+
 fn render_json(
     target: &str,
     errors: &[(String, String, Value)],
     warnings: &[(String, String, Value)],
-    findings: &[&Finding],
+    findings: &[Finding],
+    advice: &[Advice],
     manifest_ok: bool,
     profile: Option<&str>,
     directory_failure: Option<&str>,
@@ -342,6 +403,17 @@ fn render_json(
         Value::Null
     };
 
+    let advice_values: Vec<Value> = advice
+        .iter()
+        .map(|item| {
+            let mut object = Map::new();
+            object.insert("file".to_string(), Value::String(item.file.clone()));
+            object.insert("message".to_string(), Value::String(item.message.clone()));
+            object.insert("installLine".to_string(), Value::String(item.install_line.clone()));
+            Value::Object(object)
+        })
+        .collect();
+
     let mut directory = Map::new();
     directory.insert(
         "profile".to_string(),
@@ -352,14 +424,14 @@ fn render_json(
         .map(|finding| {
             let mut object = Map::new();
             object.insert("code".to_string(), Value::String(finding.code.to_string()));
-            object.insert("title".to_string(), Value::String(finding.title.to_string()));
+            object.insert("title".to_string(), Value::String(finding.title.clone()));
             object.insert("severity".to_string(), Value::String(finding.severity.to_string()));
             object.insert("blocking".to_string(), Value::Bool(finding.blocking));
             object.insert("hold".to_string(), Value::Bool(false));
-            object.insert("file".to_string(), Value::String(finding.file.to_string()));
-            object.insert("field".to_string(), Value::String(finding.field.to_string()));
-            object.insert("message".to_string(), Value::String(finding.message.to_string()));
-            object.insert("fix".to_string(), Value::String(finding.fix.to_string()));
+            object.insert("file".to_string(), Value::String(finding.file.clone()));
+            object.insert("field".to_string(), Value::String(finding.field.clone()));
+            object.insert("message".to_string(), Value::String(finding.message.clone()));
+            object.insert("fix".to_string(), Value::String(finding.fix.clone()));
             Value::Object(object)
         })
         .collect();
@@ -380,7 +452,7 @@ fn render_json(
     root.insert("contents".to_string(), Value::Array(vec![]));
     root.insert("provides".to_string(), provides);
     root.insert("hosts".to_string(), hosts);
-    root.insert("advice".to_string(), Value::Array(vec![]));
+    root.insert("advice".to_string(), Value::Array(advice_values));
     root.insert("directory".to_string(), Value::Object(directory));
     serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default()
 }
@@ -444,5 +516,13 @@ mod tests {
         let (dir2, manifest2) = resolve_paths("C:/proj/demo/.claude-plugin/plugin.json");
         assert!(dir2.ends_with("demo"));
         assert!(manifest2.ends_with("demo/.claude-plugin/plugin.json"));
+    }
+
+    #[test]
+    fn readme_word_count_and_install_line() {
+        let short = "# demo2\n\nThis plugin does useful things for your project. It helps a lot.\n";
+        assert_eq!(short.split_whitespace().count(), 14);
+        assert!(!readme_has_install_line(short, "demo2"));
+        assert!(readme_has_install_line("/plugin install demo2 --marketplace o/r", "demo2"));
     }
 }

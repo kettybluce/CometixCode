@@ -87,16 +87,58 @@ fn invalid_manifest_fails_with_schema_message() {
 fn with_readme_license_icon_has_no_directory_problems() {
     let f = Fixture::new();
     let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"A demo plugin","license":"MIT","author":{"name":"Me"}}"#);
-    fs::write(dir.join("README.md"), "This plugin does things.\n").unwrap();
+    // Long enough (>= 40 words) and mentions the install line to avoid advice.
+    fs::write(
+        dir.join("README.md"),
+        "# demo\n\nDemo plugin that helps you automate common tasks. It reads your project files, summarizes them, and suggests improvements for your workflow. Install it with /plugin install demo --marketplace owner/repo and enjoy the results every day. It is fast, safe, and easy to configure for any team.\n",
+    )
+    .unwrap();
     fs::write(dir.join("LICENSE"), "MIT\n").unwrap();
     fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
     fs::write(dir.join(".claude-plugin").join("icon.png"), b"x").unwrap();
     let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
     let text = stdout(&out);
     assert!(!text.contains("README_MISSING"), "out={text}");
+    assert!(!text.contains("README_TRIVIAL"), "out={text}");
     assert!(!text.contains("LICENSE_MISSING"), "out={text}");
     assert!(!text.contains("ICON_MISSING"), "out={text}");
+    assert!(!text.contains("i Advice"), "out={text}");
     assert!(text.ends_with("√ Validation passed\n"), "out={text}");
+}
+
+#[test]
+fn short_readme_is_trivial_and_gets_install_line_advice() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo2","version":"1.0.0","description":"Q plugin","license":"MIT","author":{"name":"Me"}}"#);
+    fs::write(
+        dir.join("README.md"),
+        "# demo2\n\nThis plugin does useful things for your project. It helps a lot.\n",
+    )
+    .unwrap();
+    fs::write(dir.join("LICENSE"), "MIT\n").unwrap();
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
+    assert_eq!(out.status.code(), Some(0), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("  > README.md: README too short or couldn\u{2019}t be read (README_TRIVIAL). README has 14 words; at least 40 are required so the listing has a usable description."),
+        "out={text}"
+    );
+    assert!(text.contains("i Advice (does not change the verdict):"), "out={text}");
+    assert!(text.contains("This README has no line that installs \"demo2\" from a marketplace."), "out={text}");
+    assert!(text.contains("/plugin install demo2 --marketplace <owner>/<repo>"), "out={text}");
+    assert!(text.ends_with("√ Validation passed\n"), "out={text}");
+
+    let j = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+    assert_eq!(v["advice"].as_array().unwrap().len(), 1);
+    assert_eq!(v["advice"][0]["installLine"], "/plugin install demo2 --marketplace <owner>/<repo>");
+    let codes: Vec<String> = v["directory"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(codes, vec!["README_TRIVIAL", "ICON_MISSING"]);
 }
 
 #[test]
