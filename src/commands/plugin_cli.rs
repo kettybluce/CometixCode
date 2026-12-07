@@ -21,34 +21,7 @@ use crate::services::plugins::plugin_operations::{
 };
 use crate::utils::plugins::schemas::PluginScope;
 
-const PLUGIN_HELP: &str = "Usage: cometix plugin|plugins [options] [command]
-
-Manage CometixCode plugins
-
-Options:
-  -h, --help                           Display help for command
-
-Commands:
-  configure [options] <plugin>         Show a plugin's options and which are
-                                       unset, or save values from stdin with
-                                       --values-stdin
-  details [options] <name>             Show a plugin's component inventory and
-                                       projected token cost
-  disable [options] [plugin]           Disable an enabled plugin
-  enable [options] <plugin>            Enable a disabled plugin
-  init|new [options] <name>            Scaffold a new plugin
-  install|i [options] <plugin>         Install a plugin from available
-                                       marketplaces
-  list [options]                       List installed plugins
-  marketplace                          Manage CometixCode marketplaces
-  prune|autoremove [options]           Remove auto-installed dependencies that
-                                       are no longer needed
-  tag [options] [path]                 Create a {name}--v{version} git tag
-  test [dir]                           Run a mod's tests
-  uninstall|remove [options] <plugin>  Uninstall an installed plugin
-  update [options] <plugin>            Update a plugin to the latest version
-  validate [options] <path>            Validate a plugin or marketplace manifest
-  help [command]                       display help for command";
+const PLUGIN_HELP: &str = "Usage: cometix plugin|plugins [options] [command]\n\nManage CometixCode plugins\n\nOptions:\n  -h, --help                            Display help for command\n\nCommands:\n  configure [options] <plugin>          Show a plugin's options and which are\n                                        unset, or save values from stdin with\n                                        --values-stdin\n  details [options] <name>              Show a plugin's component inventory and\n                                        projected token cost\n  disable [options] [plugin]            Disable an enabled plugin\n  enable [options] <plugin>             Enable a disabled plugin\n  eval [options] [target]               Run eval cases (<eval dir>/**/case.yaml\n                                        or prompt.md + graders/*.md; the eval\n                                        dir is evals/ unless --eval-dir or the\n                                        manifest says otherwise) against a\n                                        plugin and report scored results. Target\n                                        is a path, a plugin name, or a\n                                        `plugin@marketplace` id — installed and\n                                        skills-dir plugins both resolve (and add\n                                        a no-plugin baseline arm). It loads the\n                                        plugin and runs its eval suite (prompts,\n                                        graders; scaffold scripts and real MCP\n                                        servers only when you opt in) on your\n                                        machine, as you: only evaluate plugins\n                                        you trust — the run's sandboxing limits\n                                        what a malicious plugin can reach but is\n                                        not a guarantee, and a bundled suite\n                                        passing is not a security vetting. The\n                                        first run in an untrusted plugin\n                                        directory asks you to confirm\n                                        (--trust-plugin answers for CI)\n  help [command]                        display help for command\n  init|new [options] <name>             Scaffold a new plugin at\n                                        ~/.claude/skills/<name>/ (auto-loads\n                                        next session as <name>@skills-dir)\n  install|i [options] <plugin>          Install a plugin from available\n                                        marketplaces (use plugin@marketplace for\n                                        specific marketplace)\n  list [options]                        List installed plugins\n  marketplace                           Manage CometixCode marketplaces\n  prune|autoremove [options]            Remove auto-installed dependencies that\n                                        are no longer needed\n  restore-set-aside [options] <plugin>  Give a plugin id back the options and\n                                        secrets set aside when a marketplace\n                                        your organization declares replaced\n                                        another source\n  tag [options] [path]                  Create a {name}--v{version} git tag for\n                                        a plugin release, validating that\n                                        plugin.json and any enclosing\n                                        marketplace entry agree\n  test [dir]                            Run a mod's tests\n  uninstall|remove [options] <plugin>   Uninstall an installed plugin\n  update [options] <plugin>             Update a plugin to the latest version\n                                        (restart required to apply)\n  validate [options] <path>             Validate a plugin or marketplace\n                                        manifest, or the skills, agents, and\n                                        commands in a directory";
 
 const LIST_HELP: &str = "Usage: cometix plugin list [options]
 

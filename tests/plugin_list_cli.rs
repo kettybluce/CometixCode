@@ -79,7 +79,8 @@ fn plugin_help_lists_management_commands() {
     assert!(out.status.success());
     let text = stdout(&out);
     assert!(text.contains("Manage CometixCode plugins"));
-    assert!(text.contains("list [options]                       List installed plugins"));
+    assert!(text.contains("list [options]"), "text={text}");
+    assert!(text.contains("List installed plugins"), "text={text}");
 }
 
 #[test]

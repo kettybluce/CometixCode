@@ -7,32 +7,7 @@
 //! output is piped/redirected it errors and points at `--json`, which we mirror.
 //! Real background-session management (supervisor/attach/stop) is a later slice.
 
-const HELP: &str = "Usage: cometix agents [options]
-
-Manage background agents
-
-Options:
-  --add-dir <directory>                 Another directory Cometix can access in
-                                        dispatched sessions (repeatable)
-  --agent <agent>                       Default agent for sessions dispatched
-                                        from agent view
-  --all                                 With --json: also include completed
-                                        background sessions
-  --allow-dangerously-skip-permissions  Make bypass-permissions mode available
-                                        to dispatched sessions
-  --cwd <path>                          Show only background sessions started
-                                        under <path>
-  --dangerously-skip-permissions        Alias for --permission-mode
-                                        bypassPermissions
-  --effort <level>                      Default effort level for dispatched
-                                        sessions
-  -h, --help                            Display help for command
-  --json                                Print active sessions as a JSON array
-                                        and exit (works without a terminal)
-  --mcp-config <config>                 MCP server configuration for dispatched
-                                        sessions (repeatable)
-  --model <model>                       Default model for dispatched sessions
-  --permission-mode <mode>              Default permission mode for sessions";
+const HELP: &str = "Usage: cometix agents [options]\n\nManage background agents\n\nOptions:\n  --add-dir <directory>                 Another directory Cometix can access in\n                                        dispatched sessions (repeatable)\n  --agent <agent>                       Default agent for sessions dispatched\n                                        from agent view. Overrides the 'agent'\n                                        setting.\n  --all                                 With --json: also include completed\n                                        background sessions\n  --allow-dangerously-skip-permissions  Make bypass-permissions mode available\n                                        to dispatched sessions without\n                                        defaulting to it\n  --cwd <path>                          Show only background sessions started\n                                        under <path>\n  --dangerously-skip-permissions        Alias for --permission-mode\n                                        bypassPermissions\n  --effort <level>                      Default effort level for sessions\n                                        dispatched from agent view\n  -h, --help                            Display help for command\n  --json                                Print active sessions (interactive and\n                                        background) as a JSON array and exit\n                                        (for scripts; works without a terminal)\n  --mcp-config <config>                 MCP server configuration to apply to\n                                        dispatched sessions (repeatable)\n  --model <model>                       Default model for sessions dispatched\n                                        from agent view\n  --permission-mode <mode>              Default permission mode for sessions\n                                        dispatched from agent view\n  --plugin-dir <path>                   Load plugins from this directory for the\n                                        agent view and dispatched sessions; a\n                                        folder of plugins loads each child\n                                        (repeatable)\n  --restricted                          Start dispatched sessions in restricted\n                                        mode\n  --setting-sources <sources>           Comma-separated list of setting sources\n                                        to load (user, project, local).\n  --settings <file-or-json>             Settings file or JSON string to apply to\n                                        the agent view and dispatched sessions\n  --strict-mcp-config                   Only use MCP servers from --mcp-config\n                                        in dispatched sessions";
 
 pub fn maybe_run_agents_cli(argv: &[String]) -> Option<i32> {
     let index = argv.iter().position(|arg| arg == "agents")?;
