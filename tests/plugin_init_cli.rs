@@ -121,3 +121,17 @@ fn init_help_exits_zero() {
     assert!(out.status.success());
     assert!(stdout(&out).starts_with("Usage: cometix plugin init|new [options] <name>"));
 }
+
+#[test]
+fn init_defaults_description_and_scaffolds_skills_template() {
+    let f = Fixture::new();
+    let out = f.run(&["plugin", "init", "demo", "--with", "skills"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    let target = f.target("demo");
+    let manifest = fs::read_to_string(target.join(".claude-plugin").join("plugin.json")).unwrap();
+    // Unset description falls back to the official placeholder.
+    assert!(manifest.contains("\"description\": \"TODO: describe what this plugin provides\""), "manifest={manifest}");
+    // `--with skills` adds the example skill template.
+    assert!(target.join("skills").join("example").join("SKILL.md").exists());
+}
+

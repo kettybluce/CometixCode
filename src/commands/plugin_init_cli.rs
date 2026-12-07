@@ -33,6 +33,25 @@ struct InitOptions {
 }
 
 /// Maps to: CC `plugin init|new` CLI entry. Returns the process exit code.
+
+/// Render `path` for display, abbreviating the user's home directory to `~`
+/// (as the official CLI does) and dropping a Windows verbatim prefix. The old
+/// code abbreviated the config directory instead, which printed `~/skills/<n>`
+/// rather than `~/.claude/skills/<n>`.
+fn abbreviate_home(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy().into_owned();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text).to_string();
+    for key in ["USERPROFILE", "HOME"] {
+        if let Some(home) = std::env::var_os(key) {
+            let home = home.to_string_lossy().replace('/', "\\");
+            if !home.is_empty() && text.starts_with(&home) {
+                return format!("~{}", &text[home.len()..]);
+            }
+        }
+    }
+    text
+}
+
 pub fn run_plugin_init(args: &[String]) -> i32 {
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         println!("{INIT_HELP}");
@@ -67,8 +86,8 @@ pub fn run_plugin_init(args: &[String]) -> i32 {
         return 1;
     }
 
-    let sep = std::path::MAIN_SEPARATOR;
-    println!("√ Created plugin \"{name}\" at ~{sep}skills{sep}{name}");
+    let display = abbreviate_home(&target);
+    println!("√ Created plugin \"{name}\" at {display}");
     println!(
         "  It will auto-load next session as {name}@skills-dir. Run /reload-plugins to load it now."
     );
@@ -147,17 +166,49 @@ fn scaffold(target: &Path, name: &str, options: &InitOptions) -> std::io::Result
             "mcp" => {
                 std::fs::write(target.join(".mcp.json"), MCP_JSON)?;
             }
-            // skills / lsp / output-style / channel: accepted; templates later.
+            "skills" => {
+                std::fs::create_dir_all(target.join("skills").join("example"))?;
+                std::fs::write(
+                    target.join("skills").join("example").join("SKILL.md"),
+                    skill_md("example"),
+                )?;
+            }
+            // lsp / output-style / channel: accepted; templates later.
             _ => {}
         }
     }
     Ok(())
 }
 
+/// Read a value from `git config --get <key>` (used for the author defaults, as
+/// the official CLI does). Returns `None` when git is absent or the key is unset.
+fn git_config(key: &str) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .args(["config", "--get", key])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!value.is_empty()).then_some(value)
+}
+
 fn plugin_json(name: &str, options: &InitOptions) -> String {
-    let author = options.author.clone().unwrap_or_default();
-    let email = options.author_email.clone().unwrap_or_default();
-    let description = options.description.clone().unwrap_or_default();
+    let author = options
+        .author
+        .clone()
+        .or_else(|| git_config("user.name"))
+        .unwrap_or_default();
+    let email = options
+        .author_email
+        .clone()
+        .or_else(|| git_config("user.email"))
+        .unwrap_or_default();
+    let description = options
+        .description
+        .clone()
+        .unwrap_or_else(|| "TODO: describe what this plugin provides".to_string());
     format!(
         "{{\n  \"$schema\": \"https://anthropic.com/claude-code/plugin.schema.json\",\n  \"name\": \"{name}\",\n  \"version\": \"0.1.0\",\n  \"description\": \"{description}\",\n  \"author\": {{\n    \"name\": \"{author}\",\n    \"email\": \"{email}\"\n  }},\n  \"skills\": [\n    \"./\"\n  ]\n}}\n"
     )

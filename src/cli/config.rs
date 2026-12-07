@@ -329,6 +329,12 @@ impl CliConfig {
     }
 
     pub(crate) fn is_live_mcp_command(&self) -> bool {
+        // Only treat `mcp` as the command when it really is the subcommand; a
+        // later positional that merely spells "mcp" (e.g.
+        // `plugin init demo --with agents hooks mcp`) must not hijack dispatch.
+        if self.subcommand.as_deref() != Some("mcp") {
+            return false;
+        }
         let Some(mcp_index) = self.argv.iter().position(|arg| arg == "mcp") else {
             return false;
         };
