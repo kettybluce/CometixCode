@@ -238,3 +238,38 @@ fn plugin_list_available_envelope_includes_builtins() {
     let bv: Value = serde_json::from_slice(&bare.stdout).unwrap();
     assert_eq!(bv.as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn enabled_state_survives_extra_known_marketplaces_in_settings() {
+    let f = Fixture::new();
+    f.write_installed(json!({
+        "demo@m": [{
+            "scope": "user",
+            "installPath": f.home.join("plugins").join("cache").join("m").join("demo").join("1.0.0").to_string_lossy(),
+            "version": "1.0.0",
+            "installedAt": "2026-01-01T00:00:00.000Z",
+            "lastUpdated": "2026-01-01T00:00:00.000Z"
+        }]
+    }));
+    // Settings carry both `extraKnownMarketplaces` and `enabledPlugins`; the
+    // plugin must still be reported enabled (the settings loader used to drop
+    // the whole file in this combination).
+    fs::write(
+        f.home.join("settings.json"),
+        json!({
+            "extraKnownMarketplaces": {"m": {"source": {"source": "directory", "path": "C:\\tmp\\mkt"}}},
+            "enabledPlugins": {"demo@m": true}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = f.run(&["plugin", "list", "--json"]);
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let demo = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "demo@m")
+        .unwrap();
+    assert_eq!(demo["enabled"], json!(true));
+}

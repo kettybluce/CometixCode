@@ -610,9 +610,7 @@ fn run_list(args: &[String]) -> i32 {
     }
 
     let mut rows = collect_rows();
-    let enabled_settings = crate::utils::settings::get_initial_settings()
-        .enabled_plugins
-        .unwrap_or(Value::Null);
+    let enabled_settings = enabled_plugins_map();
     let builtins = builtin_rows(&enabled_settings);
     // Enrich rows with the source-folder path/version (2.1.332 `Read from`).
     let enrich = block_on(enrich_folders(&rows));
@@ -696,11 +694,40 @@ async fn enrich_folders(rows: &[PluginRow]) -> Vec<(Option<String>, Option<Strin
 fn collect_rows() -> Vec<PluginRow> {
     let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
     let installed = installed.lock().unwrap().clone();
-    let enabled = crate::utils::settings::get_initial_settings()
-        .enabled_plugins
-        .unwrap_or(Value::Null);
+    let enabled = enabled_plugins_map();
     let known = known_marketplace_names();
     build_rows(&installed, &enabled, &known)
+}
+
+/// Merge `enabledPlugins` from the editable settings files (user → project →
+/// local), read raw from disk. Reading through the settings loader dropped the
+/// user file's `enabledPlugins` once `extraKnownMarketplaces` was present, so an
+/// installed+enabled plugin was listed as disabled; reading the files directly
+/// avoids that and mirrors what enable/disable write.
+fn enabled_plugins_map() -> Value {
+    let mut paths = Vec::new();
+    paths.push(
+        crate::utils::env_utils::get_claude_config_home_dir().join("settings.json"),
+    );
+    if let Ok(cwd) = std::env::current_dir() {
+        paths.push(cwd.join(".claude").join("settings.json"));
+        paths.push(cwd.join(".claude").join("settings.local.json"));
+    }
+    let mut merged = serde_json::Map::new();
+    for path in paths {
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(serde_json::Value::Object(object)) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if let Some(entries) = object.get("enabledPlugins").and_then(Value::as_object) {
+            for (key, value) in entries {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    Value::Object(merged)
 }
 
 fn known_marketplace_names() -> std::collections::HashSet<String> {
