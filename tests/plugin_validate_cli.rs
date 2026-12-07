@@ -176,6 +176,56 @@ fn json_provides_lists_directory_components() {
 }
 
 #[test]
+fn json_provides_includes_hooks_mcp_lsp_styles_and_privacy() {
+    let f = Fixture::new();
+    let dir = f.plugin(
+        r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT","author":{"name":"Me"},"hooks":"./hooks/hooks.json","lspServers":{"l":{"command":"node","extensionToLanguage":{".ts":"typescript"}}},"outputStyles":"./styles"}"#,
+    );
+    fs::create_dir_all(dir.join("hooks")).unwrap();
+    fs::write(
+        dir.join("hooks").join("hooks.json"),
+        r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"echo a"}]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join(".mcp.json"),
+        r#"{"mcpServers":{"local":{"command":"cmd"},"remote":{"type":"http","url":"https://x.invalid/mcp"}}}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(dir.join("styles")).unwrap();
+    fs::write(dir.join("styles").join("one.md"), "---\nname: one\n---\nbody\n").unwrap();
+
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["provides"]["hooks"][0]["event"], "PreToolUse");
+    assert_eq!(v["provides"]["hooks"][0]["command"], "echo a");
+    assert_eq!(v["provides"]["mcpServers"][0]["name"], "local");
+    assert_eq!(v["provides"]["mcpServers"][0]["type"], "stdio");
+    assert_eq!(v["provides"]["mcpServers"][0]["target"], "cmd");
+    assert_eq!(v["provides"]["mcpServers"][1]["name"], "remote");
+    assert_eq!(v["provides"]["mcpServers"][1]["type"], "http");
+    assert_eq!(v["provides"]["mcpServers"][1]["target"], "https://x.invalid/mcp");
+    assert_eq!(v["provides"]["lspServers"][0]["name"], "l");
+    assert_eq!(v["provides"]["lspServers"][0]["command"], "node");
+    assert_eq!(v["provides"]["outputStyles"], serde_json::json!(["demo:one"]));
+    // Remote MCP host shows up under hosts.named; only stdio/local is unread.
+    assert_eq!(v["hosts"]["named"][0]["host"], "x.invalid");
+    assert_eq!(v["hosts"]["named"][0]["sources"][0]["type"], "mcp");
+    assert_eq!(v["hosts"]["named"][0]["sources"][0]["name"], "remote");
+    let unread = v["hosts"]["unread"].as_array().unwrap();
+    let kinds: Vec<String> = unread.iter().map(|u| u["kind"].as_str().unwrap().to_string()).collect();
+    assert_eq!(kinds, vec!["hooks", "mcpServers", "lspServers"]);
+    // No privacy URL declared -> warning.
+    let codes: Vec<String> = v["directory"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap().to_string())
+        .collect();
+    assert!(codes.contains(&"PRIVACY_URL_MISSING".to_string()), "codes={codes:?}");
+}
+
+#[test]
 fn short_readme_is_trivial_and_gets_install_line_advice() {
     let f = Fixture::new();
     let dir = f.plugin(r#"{"name":"demo2","version":"1.0.0","description":"Q plugin","license":"MIT","author":{"name":"Me"}}"#);

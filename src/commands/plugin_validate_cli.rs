@@ -127,6 +127,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
             .and_then(Value::as_str)
             .is_some_and(|value| !value.is_empty());
     let icon = icon_candidate(&plugin_dir, &manifest_value);
+    let provides = build_provides(&plugin_dir, &manifest_value, &plugin_name);
 
     let mut findings: Vec<Finding> = Vec::new();
     match &readme {
@@ -148,6 +149,20 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
                 findings.push(icon_invalid(relative));
             }
         }
+    }
+
+    // A plugin that talks to a remote MCP server must declare a privacy policy.
+    let has_remote = !provides.named.is_empty();
+    let readme_has_privacy_link = readme
+        .as_deref()
+        .is_some_and(|text| text.contains("](") && text.to_lowercase().contains("privacy"));
+    let privacy_declared = manifest_value
+        .get("privacyPolicyUrl")
+        .and_then(Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+        || readme_has_privacy_link;
+    if has_remote && !privacy_declared {
+        findings.push(privacy_missing());
     }
 
     let mut advice: Vec<Advice> = Vec::new();
@@ -174,10 +189,10 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     let failed = !manifest_ok || directory_failure.is_some();
     let code = if failed { 1 } else { 0 };
 
-    let (provides_skills, provides_commands, provides_agents) = if manifest_ok {
-        detect_provides(&plugin_dir, &plugin_name)
+    let provides = if manifest_ok {
+        build_provides(&plugin_dir, &manifest_value, &plugin_name)
     } else {
-        (Vec::new(), Vec::new(), Vec::new())
+        Provides::default()
     };
 
     if json {
@@ -192,9 +207,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
                 manifest_ok,
                 profile.as_deref(),
                 directory_failure,
-                &provides_skills,
-                &provides_commands,
-                &provides_agents,
+                &provides,
             )
         );
         return code;
@@ -349,8 +362,20 @@ fn icon_missing() -> Finding {
     }
 }
 
-fn icon_invalid(file: &str) -> Finding {
+fn privacy_missing() -> Finding {
     Finding {
+        code: "PRIVACY_URL_MISSING",
+        title: "No privacy policy URL".to_string(),
+        severity: "warning",
+        blocking: false,
+        file: ".claude-plugin/plugin.json".to_string(),
+        field: "privacyPolicyUrl".to_string(),
+        message: "This plugin connects to a remote MCP server or HTTP hook but declares no privacy policy URL (plugin.json `privacyPolicyUrl`, or a 'Privacy' link in README).".to_string(),
+        fix: Some("Set `privacyPolicyUrl` in plugin.json.".to_string()),
+    }
+}
+
+fn icon_invalid(file: &str) -> Finding {    Finding {
         code: "ICON_INVALID",
         title: "Icon can\u{2019}t be used".to_string(),
         severity: "warning",
@@ -442,29 +467,223 @@ fn icon_is_usable(path: &Path) -> bool {
     }
 }
 
-/// Scan the plugin directory for the skills/commands/agents it provides, using
-/// the `<plugin>:<name>` ids the official validator reports.
-fn detect_provides(dir: &Path, plugin: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let mut skills = Vec::new();
+#[derive(Default)]
+struct Provides {
+    hooks: Vec<Value>,
+    mcp_servers: Vec<Value>,
+    lsp_servers: Vec<Value>,
+    skills: Vec<String>,
+    commands: Vec<String>,
+    agents: Vec<String>,
+    output_styles: Vec<String>,
+    named: Vec<Value>,
+    unread: Vec<Value>,
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+}
+
+fn resolve_rel(dir: &Path, given: &str) -> PathBuf {
+    dir.join(given.strip_prefix("./").unwrap_or(given))
+}
+
+fn unread_entry(kind: &str, name: &str) -> Value {
+    let mut entry = Map::new();
+    entry.insert("kind".to_string(), Value::String(kind.to_string()));
+    entry.insert("name".to_string(), Value::String(name.to_string()));
+    entry.insert("reason".to_string(), Value::String("process".to_string()));
+    Value::Object(entry)
+}
+
+/// Compute what a plugin provides from its manifest and directory, matching the
+/// official validator's `provides`/`hosts.unread` projection.
+fn build_provides(dir: &Path, manifest: &Value, plugin: &str) -> Provides {
+    let mut provides = Provides::default();
+
+    // hooks (manifest path/object, else default hooks/hooks.json)
+    let hooks_value = match manifest.get("hooks") {
+        Some(Value::String(path)) => read_json(&resolve_rel(dir, path)),
+        Some(value) if value.is_object() => Some(value.clone()),
+        _ => {
+            let default = dir.join("hooks").join("hooks.json");
+            default.is_file().then(|| read_json(&default)).flatten()
+        }
+    };
+    if let Some(hooks) = hooks_value
+        && let Some(events) = hooks.get("hooks").and_then(Value::as_object).or_else(|| hooks.as_object())
+    {
+        let mut seen_events: Vec<String> = Vec::new();
+        for (event, groups) in events {
+            let Some(groups) = groups.as_array() else { continue };
+            for group in groups {
+                let matcher = group.get("matcher").and_then(Value::as_str);
+                let Some(handlers) = group.get("hooks").and_then(Value::as_array) else {
+                    continue;
+                };
+                for handler in handlers {
+                    let mut object = Map::new();
+                    object.insert("event".to_string(), Value::String(event.clone()));
+                    if let Some(matcher) = matcher {
+                        object.insert("matcher".to_string(), Value::String(matcher.to_string()));
+                    }
+                    object.insert(
+                        "type".to_string(),
+                        handler.get("type").cloned().unwrap_or(Value::String("command".to_string())),
+                    );
+                    object.insert(
+                        "command".to_string(),
+                        handler.get("command").cloned().unwrap_or(Value::String(String::new())),
+                    );
+                    provides.hooks.push(Value::Object(object));
+                    if !seen_events.contains(event) {
+                        seen_events.push(event.clone());
+                        provides.unread.push(unread_entry("hooks", event));
+                    }
+                }
+            }
+        }
+    }
+
+    // mcp servers (manifest path/object, else default .mcp.json)
+    let mcp_value = match manifest.get("mcpServers") {
+        Some(Value::String(path)) => read_json(&resolve_rel(dir, path)),
+        Some(value) if value.is_object() => Some(value.clone()),
+        _ => {
+            let default = dir.join(".mcp.json");
+            default.is_file().then(|| read_json(&default)).flatten()
+        }
+    };
+    if let Some(mcp) = mcp_value
+        && let Some(servers) = mcp.get("mcpServers").and_then(Value::as_object).or_else(|| mcp.as_object())
+    {
+        let mut names: Vec<&String> = servers.keys().collect();
+        names.sort();
+        let mut named_hosts: Vec<(String, Vec<String>)> = Vec::new();
+        for name in names {
+            let server = &servers[name];
+            let kind = server
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or(if server.get("url").is_some() { "http" } else { "stdio" });
+            let mut object = Map::new();
+            object.insert("name".to_string(), Value::String(name.clone()));
+            if kind == "stdio" {
+                let Some(command) = server.get("command").and_then(Value::as_str) else {
+                    continue;
+                };
+                object.insert("type".to_string(), Value::String("stdio".to_string()));
+                object.insert("target".to_string(), Value::String(command.to_string()));
+                object.insert("args".to_string(), server.get("args").cloned().unwrap_or(Value::Array(vec![])));
+                provides.mcp_servers.push(Value::Object(object));
+                provides.unread.push(unread_entry("mcpServers", name));
+                continue;
+            } else {
+                let target = server.get("url").and_then(Value::as_str).unwrap_or("");
+                object.insert("type".to_string(), Value::String(kind.to_string()));
+                object.insert("target".to_string(), Value::String(target.to_string()));
+                if let Some(host) = url_host(target) {
+                    if let Some(entry) = named_hosts.iter_mut().find(|(candidate, _)| candidate == &host) {
+                        entry.1.push(name.clone());
+                    } else {
+                        named_hosts.push((host, vec![name.clone()]));
+                    }
+                }
+            }
+            provides.mcp_servers.push(Value::Object(object));
+        }
+        for (host, sources) in named_hosts {
+            let mut object = Map::new();
+            object.insert("host".to_string(), Value::String(host));
+            object.insert(
+                "sources".to_string(),
+                Value::Array(
+                    sources
+                        .into_iter()
+                        .map(|name| {
+                            let mut source = Map::new();
+                            source.insert("type".to_string(), Value::String("mcp".to_string()));
+                            source.insert("name".to_string(), Value::String(name));
+                            Value::Object(source)
+                        })
+                        .collect(),
+                ),
+            );
+            provides.named.push(Value::Object(object));
+        }
+    }
+
+    // lsp servers (manifest path/record)
+    let lsp_value = match manifest.get("lspServers") {
+        Some(Value::String(path)) => read_json(&resolve_rel(dir, path)),
+        Some(value) if value.is_object() => Some(value.clone()),
+        _ => None,
+    };
+    if let Some(lsp) = lsp_value
+        && let Some(record) = lsp.get("lspServers").and_then(Value::as_object).or_else(|| lsp.as_object())
+    {
+        let mut names: Vec<&String> = record.keys().collect();
+        names.sort();
+        for name in names {
+            let server = &record[name];
+            let mut object = Map::new();
+            object.insert("name".to_string(), Value::String(name.clone()));
+            if let Some(command) = server.get("command").and_then(Value::as_str) {
+                object.insert("command".to_string(), Value::String(command.to_string()));
+            }
+            provides.lsp_servers.push(Value::Object(object));
+            provides.unread.push(unread_entry("lspServers", name));
+        }
+    }
+
+    // skills (skills/<dir>/SKILL.md)
     if let Ok(entries) = std::fs::read_dir(dir.join("skills")) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() && path.join("SKILL.md").is_file() {
-                skills.push(entry.file_name().to_string_lossy().to_string());
+                provides.skills.push(entry.file_name().to_string_lossy().to_string());
             }
         }
     }
-    skills.sort();
-    let skills: Vec<String> = skills.iter().map(|name| format!("{plugin}:{name}")).collect();
-    let commands: Vec<String> = collect_markdown(&dir.join("commands"))
+    provides.skills.sort();
+    let skills: Vec<String> = provides.skills.iter().map(|n| format!("{plugin}:{n}")).collect();
+    for name in &skills {
+        provides.unread.push(unread_entry("skills", name));
+    }
+    provides.skills = skills;
+
+    // commands / agents
+    provides.commands = collect_markdown(&dir.join("commands"))
         .into_iter()
-        .map(|name| format!("{plugin}:{name}"))
+        .map(|n| format!("{plugin}:{n}"))
         .collect();
-    let agents: Vec<String> = collect_markdown(&dir.join("agents"))
+    for name in &provides.commands {
+        provides.unread.push(unread_entry("commands", name));
+    }
+    provides.agents = collect_markdown(&dir.join("agents"))
         .into_iter()
-        .map(|name| format!("{plugin}:{name}"))
+        .map(|n| format!("{plugin}:{n}"))
         .collect();
-    (skills, commands, agents)
+
+    // output styles
+    let mut styles = Vec::new();
+    match manifest.get("outputStyles") {
+        Some(Value::String(path)) => styles.extend(collect_markdown(&resolve_rel(dir, path))),
+        Some(Value::Array(items)) => {
+            for item in items {
+                if let Some(path) = item.as_str() {
+                    styles.extend(collect_markdown(&resolve_rel(dir, path)));
+                }
+            }
+        }
+        _ => {}
+    }
+    styles.sort();
+    provides.output_styles = styles.into_iter().map(|n| format!("{plugin}:{n}")).collect();
+
+    provides
 }
 
 /// Recursively collect markdown file ids under `dir` (path without `.md`,
@@ -490,6 +709,18 @@ fn collect_markdown(dir: &Path) -> Vec<String> {
     out
 }
 
+/// Extract the host from a URL (`https://x.invalid/path` → `x.invalid`).
+fn url_host(url: &str) -> Option<String> {
+    let rest = url.splitn(2, "://").nth(1).unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
 fn render_json(
     target: &str,
     errors: &[(String, String, Value)],
@@ -499,9 +730,7 @@ fn render_json(
     manifest_ok: bool,
     profile: Option<&str>,
     directory_failure: Option<&str>,
-    provides_skills: &[String],
-    provides_commands: &[String],
-    provides_agents: &[String],
+    provides: &Provides,
 ) -> String {
     let success = manifest_ok && directory_failure.is_none();
 
@@ -529,49 +758,29 @@ fn render_json(
     manifest.insert("wasm".to_string(), Value::Array(vec![]));
     manifest.insert("modules".to_string(), Value::Array(vec![]));
 
-    let provides = if manifest_ok {
-        let mut provides = Map::new();
-        for key in ["modules", "hooks", "mcpServers", "lspServers", "monitors"] {
-            provides.insert(key.to_string(), Value::Array(vec![]));
-        }
-        provides.insert(
-            "skills".to_string(),
-            Value::Array(provides_skills.iter().map(|n| Value::String(n.clone())).collect()),
-        );
-        provides.insert(
-            "commands".to_string(),
-            Value::Array(provides_commands.iter().map(|n| Value::String(n.clone())).collect()),
-        );
-        provides.insert(
-            "agents".to_string(),
-            Value::Array(provides_agents.iter().map(|n| Value::String(n.clone())).collect()),
-        );
-        for key in ["outputStyles", "themes", "workflows", "bin"] {
-            provides.insert(key.to_string(), Value::Array(vec![]));
-        }
-        Value::Object(provides)
+    let provides_value = if manifest_ok {
+        let strings = |items: &[String]| Value::Array(items.iter().map(|n| Value::String(n.clone())).collect());
+        let mut object = Map::new();
+        object.insert("modules".to_string(), Value::Array(vec![]));
+        object.insert("hooks".to_string(), Value::Array(provides.hooks.clone()));
+        object.insert("mcpServers".to_string(), Value::Array(provides.mcp_servers.clone()));
+        object.insert("lspServers".to_string(), Value::Array(provides.lsp_servers.clone()));
+        object.insert("monitors".to_string(), Value::Array(vec![]));
+        object.insert("skills".to_string(), strings(&provides.skills));
+        object.insert("commands".to_string(), strings(&provides.commands));
+        object.insert("agents".to_string(), strings(&provides.agents));
+        object.insert("outputStyles".to_string(), strings(&provides.output_styles));
+        object.insert("themes".to_string(), Value::Array(vec![]));
+        object.insert("workflows".to_string(), Value::Array(vec![]));
+        object.insert("bin".to_string(), Value::Array(vec![]));
+        Value::Object(object)
     } else {
         Value::Null
     };
     let hosts = if manifest_ok {
         let mut hosts = Map::new();
-        hosts.insert("named".to_string(), Value::Array(vec![]));
-        let mut unread = Vec::new();
-        for name in provides_skills {
-            let mut entry = Map::new();
-            entry.insert("kind".to_string(), Value::String("skills".to_string()));
-            entry.insert("name".to_string(), Value::String(name.clone()));
-            entry.insert("reason".to_string(), Value::String("process".to_string()));
-            unread.push(Value::Object(entry));
-        }
-        for name in provides_commands {
-            let mut entry = Map::new();
-            entry.insert("kind".to_string(), Value::String("commands".to_string()));
-            entry.insert("name".to_string(), Value::String(name.clone()));
-            entry.insert("reason".to_string(), Value::String("process".to_string()));
-            unread.push(Value::Object(entry));
-        }
-        hosts.insert("unread".to_string(), Value::Array(unread));
+        hosts.insert("named".to_string(), Value::Array(provides.named.clone()));
+        hosts.insert("unread".to_string(), Value::Array(provides.unread.clone()));
         let mut declared = Map::new();
         declared.insert("plugin".to_string(), Value::Bool(false));
         declared.insert("servers".to_string(), Value::Array(vec![]));
@@ -631,7 +840,7 @@ fn render_json(
     root.insert("target".to_string(), Value::String(target.to_string()));
     root.insert("manifest".to_string(), Value::Object(manifest));
     root.insert("contents".to_string(), Value::Array(vec![]));
-    root.insert("provides".to_string(), provides);
+    root.insert("provides".to_string(), provides_value);
     root.insert("hosts".to_string(), hosts);
     root.insert("advice".to_string(), Value::Array(advice_values));
     root.insert("directory".to_string(), Value::Object(directory));
