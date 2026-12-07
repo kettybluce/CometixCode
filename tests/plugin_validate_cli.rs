@@ -195,3 +195,31 @@ fn json_report_for_warnings_sets_success_true() {
     assert_eq!(v["manifest"]["warnings"][0]["path"], "category");
     assert_eq!(v["manifest"]["warnings"][0]["code"], serde_json::Value::Null);
 }
+
+#[test]
+fn profile_directory_makes_blocking_problems_fatal() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"A demo plugin","author":{"name":"Me"}}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--profile", "directory"]);
+    assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    // The explanatory "do not change the result" line is omitted in directory profile.
+    assert!(!text.contains("These plugin directory checks do not change the result below."), "out={text}");
+    assert!(
+        text.ends_with(
+            "× Validation failed (--profile directory: the plugin directory would refuse a submission of this plugin)\n"
+        ),
+        "out={text}"
+    );
+
+    let j = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--profile", "directory", "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+    assert_eq!(v["success"], serde_json::json!(false));
+    // provides is non-null because the manifest itself is valid.
+    assert_eq!(v["provides"]["skills"], serde_json::json!([]));
+    assert_eq!(v["directory"]["profile"], "directory");
+    assert_eq!(
+        v["directory"]["failure"],
+        "--profile directory: the plugin directory would refuse a submission of this plugin"
+    );
+}

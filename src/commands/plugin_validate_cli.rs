@@ -4,11 +4,12 @@
 //! ported `utils::plugins::validate_plugin::validate_plugin_manifest` engine;
 //! the "plugin directory checks" section (README/LICENSE/icon) and the verdict
 //! are rendered here. Human and `--json` output for a freshly-created plugin
-//! match the official 2.1.332 CLI byte-for-byte.
+//! match the official 2.1.332 CLI byte-for-byte, and `--profile directory`
+//! makes blocking directory problems fatal (as official).
 //!
 //! Boundaries (documented): plugins with components (skills/agents/…, non-empty
-//! `contents`/`provides`), `--profile directory`, and the dynamic "advice" lines
-//! are not implemented yet.
+//! `contents`/`provides`), the README word-count/install-line advice and image
+//! validity checks, and other directory checks are not implemented yet.
 
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,9 @@ Options:
   --json            Output the validation report as JSON (same exit codes)
   --profile <name>  Also exit 1 when the plugin directory would refuse a
                     submission of the plugin on a check this command runs";
+
+const DIRECTORY_FAILURE: &str =
+    "--profile directory: the plugin directory would refuse a submission of this plugin";
 
 struct Finding {
     code: &'static str,
@@ -72,6 +76,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         return 0;
     }
     let mut json = false;
+    let mut profile: Option<String> = None;
     let mut path: Option<String> = None;
     let mut index = 0;
     while index < args.len() {
@@ -79,9 +84,12 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         match arg.as_str() {
             "--json" => json = true,
             "--profile" => {
-                index += 1; // value ignored (not implemented)
+                index += 1;
+                profile = args.get(index).cloned();
             }
-            other if other.starts_with("--profile=") => {}
+            other if other.starts_with("--profile=") => {
+                profile = Some(other["--profile=".len()..].to_string());
+            }
             other if other.starts_with('-') => {
                 eprintln!("error: unknown option '{other}'");
                 return 1;
@@ -100,6 +108,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         eprintln!("error: missing required argument 'path'");
         return 1;
     };
+    let directory_profile = profile.as_deref() == Some("directory");
 
     let (plugin_dir, manifest_path) = resolve_paths(&path);
     let manifest_display = manifest_path.display().to_string();
@@ -159,16 +168,29 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     if !has_icon {
         findings.push(&ICON);
     }
-
-    let failed = !errors.is_empty();
-    let code = if failed {
-        1
+    let blocking_problem = findings.iter().any(|finding| finding.blocking);
+    let manifest_ok = errors.is_empty();
+    let directory_failure = if directory_profile && blocking_problem {
+        Some(DIRECTORY_FAILURE)
     } else {
-        0
+        None
     };
+    let failed = !manifest_ok || directory_failure.is_some();
+    let code = if failed { 1 } else { 0 };
 
     if json {
-        println!("{}", render_json(&manifest_display, &errors, &warnings, &findings, !failed));
+        println!(
+            "{}",
+            render_json(
+                &manifest_display,
+                &errors,
+                &warnings,
+                &findings,
+                manifest_ok,
+                profile.as_deref(),
+                directory_failure,
+            )
+        );
         return code;
     }
 
@@ -233,15 +255,19 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         }
         println!();
     }
-    println!(
-        "These plugin directory checks do not change the result below. To fail on problems the directory refuses a submission for, run this command with --profile directory."
-    );
-    println!();
+    if !directory_profile {
+        println!(
+            "These plugin directory checks do not change the result below. To fail on problems the directory refuses a submission for, run this command with --profile directory."
+        );
+        println!();
+    }
     println!("The directory also runs a safety scan and a policy review that this command does not.");
     println!();
 
-    if failed {
+    if !manifest_ok {
         println!("× Validation failed");
+    } else if let Some(failure) = directory_failure {
+        println!("× Validation failed ({failure})");
     } else if !warnings.is_empty() {
         println!("√ Validation passed with warnings");
     } else {
@@ -255,9 +281,13 @@ fn render_json(
     errors: &[(String, String, Value)],
     warnings: &[(String, String, Value)],
     findings: &[&Finding],
-    success: bool,
+    manifest_ok: bool,
+    profile: Option<&str>,
+    directory_failure: Option<&str>,
 ) -> String {
-    let mut issue = |list: &[(String, String, Value)]| -> Value {
+    let success = manifest_ok && directory_failure.is_none();
+
+    let issue = |list: &[(String, String, Value)]| -> Value {
         Value::Array(
             list.iter()
                 .map(|(path, message, code)| {
@@ -281,7 +311,7 @@ fn render_json(
     manifest.insert("wasm".to_string(), Value::Array(vec![]));
     manifest.insert("modules".to_string(), Value::Array(vec![]));
 
-    let provides = if success {
+    let provides = if manifest_ok {
         json_empty_object(&[
             "modules",
             "hooks",
@@ -299,7 +329,7 @@ fn render_json(
     } else {
         Value::Null
     };
-    let hosts = if success {
+    let hosts = if manifest_ok {
         let mut hosts = Map::new();
         hosts.insert("named".to_string(), Value::Array(vec![]));
         hosts.insert("unread".to_string(), Value::Array(vec![]));
@@ -313,7 +343,10 @@ fn render_json(
     };
 
     let mut directory = Map::new();
-    directory.insert("profile".to_string(), Value::Null);
+    directory.insert(
+        "profile".to_string(),
+        profile.map(|p| Value::String(p.to_string())).unwrap_or(Value::Null),
+    );
     let finding_values: Vec<Value> = findings
         .iter()
         .map(|finding| {
@@ -333,7 +366,10 @@ fn render_json(
     directory.insert("findings".to_string(), Value::Array(finding_values));
     directory.insert("undecided".to_string(), Value::Array(vec![]));
     directory.insert("incomplete".to_string(), Value::Bool(false));
-    directory.insert("failure".to_string(), Value::Null);
+    directory.insert(
+        "failure".to_string(),
+        directory_failure.map(|f| Value::String(f.to_string())).unwrap_or(Value::Null),
+    );
     directory.insert("notes".to_string(), Value::Array(vec![]));
 
     let mut root = Map::new();
