@@ -4,13 +4,12 @@
 //! ported `utils::plugins::validate_plugin::validate_plugin_manifest` engine;
 //! the "plugin directory checks" section (README/LICENSE/icon), the README
 //! install-line "advice", and the verdict are rendered here. For a freshly
-//! created plugin (and the README length/advice cases) the human and `--json`
-//! output match the official 2.1.332 CLI byte-for-byte, and `--profile
-//! directory` makes blocking directory problems fatal (as official).
+//! created plugin, the README length/advice cases, and icon validity, the human
+//! and `--json` output match the official 2.1.332 CLI byte-for-byte, and
+//! `--profile directory` makes blocking directory problems fatal (as official).
 //!
 //! Boundaries (documented): plugins with components (skills/agents/…, non-empty
-//! `contents`/`provides`), image-validity (`ICON_INVALID`) and other directory
-//! checks are not implemented yet.
+//! `contents`/`provides`) and other directory checks are not implemented yet.
 
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -38,7 +37,7 @@ struct Finding {
     file: String,
     field: String,
     message: String,
-    fix: String,
+    fix: Option<String>,
 }
 
 struct Advice {
@@ -120,7 +119,6 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         .to_string();
     let readme_path = plugin_dir.join("README.md");
     let readme = std::fs::read_to_string(&readme_path).ok();
-    let has_readme = readme.is_some();
     let has_license = plugin_dir.join("LICENSE").is_file()
         || plugin_dir.join("LICENSE.md").is_file()
         || plugin_dir.join("LICENCE").is_file()
@@ -128,11 +126,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
             .get("license")
             .and_then(Value::as_str)
             .is_some_and(|value| !value.is_empty());
-    let has_icon = manifest_value
-        .get("icon")
-        .and_then(Value::as_str)
-        .is_some_and(|value| !value.is_empty())
-        || icon_file_present(&plugin_dir);
+    let icon = icon_candidate(&plugin_dir, &manifest_value);
 
     let mut findings: Vec<Finding> = Vec::new();
     match &readme {
@@ -147,8 +141,13 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     if !has_license {
         findings.push(license_missing());
     }
-    if !has_icon {
-        findings.push(icon_missing());
+    match &icon {
+        None => findings.push(icon_missing()),
+        Some((icon_path, relative)) => {
+            if !icon_is_usable(icon_path) {
+                findings.push(icon_invalid(relative));
+            }
+        }
     }
 
     let mut advice: Vec<Advice> = Vec::new();
@@ -231,7 +230,9 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         println!();
         for finding in &problems {
             println!("  > {}: {} ({}). {}", finding.file, finding.title, finding.code, finding.message);
-            println!("    Fix: {}", finding.fix);
+            if let Some(fix) = &finding.fix {
+                println!("    Fix: {fix}");
+            }
         }
         println!();
     }
@@ -241,15 +242,26 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         println!("‼ Found {count} plugin directory {noun}:");
         println!();
         for finding in &directory_warnings {
-            println!("  > {} {}: {} ({}). {}", finding.file, finding.field, finding.title, finding.code, finding.message);
-            println!("    Fix: {}", finding.fix);
+            let qualifier = if finding.field.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", finding.field)
+            };
+            println!("  > {}{}: {} ({}). {}", finding.file, qualifier, finding.title, finding.code, finding.message);
+            if let Some(fix) = &finding.fix {
+                println!("    Fix: {fix}");
+            }
         }
         println!();
     }
     if !directory_profile {
-        println!(
-            "These plugin directory checks do not change the result below. To fail on problems the directory refuses a submission for, run this command with --profile directory."
-        );
+        if problems.is_empty() {
+            println!("These plugin directory checks do not change the result below.");
+        } else {
+            println!(
+                "These plugin directory checks do not change the result below. To fail on problems the directory refuses a submission for, run this command with --profile directory."
+            );
+        }
         println!();
     }
     println!("The directory also runs a safety scan and a policy review that this command does not.");
@@ -285,7 +297,7 @@ fn readme_missing() -> Finding {
         file: "README.md".to_string(),
         field: String::new(),
         message: "This plugin has no README.md. People who install it and the directory's automated review read the README to learn what it does; the first line of a README in the plugin folder also stands in as the listing summary when plugin.json has no description.".to_string(),
-        fix: "Add a README.md to the plugin folder describing what the plugin does, how to use it, and any setup it needs, in at least 40 words. A README at the repository root also counts for a plugin in a sub-folder.".to_string(),
+        fix: Some("Add a README.md to the plugin folder describing what the plugin does, how to use it, and any setup it needs, in at least 40 words. A README at the repository root also counts for a plugin in a sub-folder.".to_string()),
     }
 }
 
@@ -298,7 +310,7 @@ fn readme_trivial(words: usize) -> Finding {
         file: "README.md".to_string(),
         field: String::new(),
         message: format!("README has {words} words; at least 40 are required so the listing has a usable description."),
-        fix: "Add a few sentences on what the plugin does, how to use it and any setup it needs: at least 40 words in all.".to_string(),
+        fix: Some("Add a few sentences on what the plugin does, how to use it and any setup it needs: at least 40 words in all.".to_string()),
     }
 }
 
@@ -311,7 +323,7 @@ fn license_missing() -> Finding {
         file: "LICENSE".to_string(),
         field: String::new(),
         message: "This plugin has no LICENSE file and plugin.json has no `license`. The directory requires one of them.".to_string(),
-        fix: "Add a LICENSE file to the plugin folder, or set `license` (an SPDX id) in plugin.json. A LICENSE at the repository root also counts for a plugin in a sub-folder.".to_string(),
+        fix: Some("Add a LICENSE file to the plugin folder, or set `license` (an SPDX id) in plugin.json. A LICENSE at the repository root also counts for a plugin in a sub-folder.".to_string()),
     }
 }
 
@@ -324,7 +336,20 @@ fn icon_missing() -> Finding {
         file: ".claude-plugin/plugin.json".to_string(),
         field: "icon".to_string(),
         message: "No icon found in the plugin. The validator looked for `icon` in plugin.json and for a file at .claude-plugin/icon.png or .svg, assets/icon.png or .svg, or a similar path.".to_string(),
-        fix: "Add a square PNG to the plugin folder at .claude-plugin/icon.png, or set `icon` in plugin.json to the path of a square PNG or JPEG in the plugin: 512 to 2048 px on each side, under 2 MB. SVG and WebP are not accepted. That file may become the listing icon only once: the first time the plugin is saved or submitted in the developer portal. Adding or changing it later does not change the icon.".to_string(),
+        fix: Some("Add a square PNG to the plugin folder at .claude-plugin/icon.png, or set `icon` in plugin.json to the path of a square PNG or JPEG in the plugin: 512 to 2048 px on each side, under 2 MB. SVG and WebP are not accepted. That file may become the listing icon only once: the first time the plugin is saved or submitted in the developer portal. Adding or changing it later does not change the icon.".to_string()),
+    }
+}
+
+fn icon_invalid(file: &str) -> Finding {
+    Finding {
+        code: "ICON_INVALID",
+        title: "Icon can\u{2019}t be used".to_string(),
+        severity: "warning",
+        blocking: false,
+        file: file.to_string(),
+        field: String::new(),
+        message: "Icon file is not a usable SVG/PNG (unrecognised format, or an SVG with script, event handlers, foreignObject, animation, style or non-fragment references).".to_string(),
+        fix: None,
     }
 }
 
@@ -334,6 +359,78 @@ fn readme_has_install_line(text: &str, name: &str) -> bool {
         let lower = line.to_lowercase();
         lower.contains("plugin install") && line.contains(name)
     })
+}
+
+/// Locate the plugin icon: `icon` in plugin.json, else a well-known path.
+/// Returns the absolute path and the plugin-relative path (forward slashes).
+fn icon_candidate(dir: &Path, manifest: &Value) -> Option<(PathBuf, String)> {
+    if let Some(icon) = manifest.get("icon").and_then(Value::as_str).filter(|v| !v.is_empty()) {
+        let path = dir.join(icon);
+        if path.is_file() {
+            return Some((path, icon.replace('\\', "/")));
+        }
+    }
+    for relative in [
+        ".claude-plugin/icon.png",
+        ".claude-plugin/icon.svg",
+        "assets/icon.png",
+        "assets/icon.svg",
+        "icon.png",
+        "icon.svg",
+    ] {
+        let path = dir.join(relative.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if path.is_file() {
+            return Some((path, relative.to_string()));
+        }
+    }
+    None
+}
+
+/// A conservative usability check: only report a file as unusable when it is
+/// clearly so (wrong PNG signature/size, an unsafe SVG, or an unsupported
+/// format). Formats we do not decode (JPEG) are treated as usable to avoid
+/// false positives.
+fn icon_is_usable(path: &Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    match extension.as_str() {
+        "png" => {
+            const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            if !bytes.starts_with(&PNG_SIGNATURE) || bytes.len() < 24 {
+                return false;
+            }
+            let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            let square = width == height;
+            let in_range = (512..=2048).contains(&width) && (512..=2048).contains(&height);
+            let size_ok = bytes.len() < 2 * 1024 * 1024;
+            square && in_range && size_ok
+        }
+        "svg" => {
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            const FORBIDDEN: [&str; 10] = [
+                "<script",
+                "foreignobject",
+                "<animate",
+                "<style",
+                "javascript:",
+                "xlink:href=\"http",
+                "href=\"http",
+                "onload",
+                "onerror",
+                "onclick",
+            ];
+            !FORBIDDEN.iter().any(|needle| text.contains(needle))
+        }
+        "jpg" | "jpeg" => true,
+        _ => false,
+    }
 }
 
 fn render_json(
@@ -374,18 +471,8 @@ fn render_json(
 
     let provides = if manifest_ok {
         json_empty_object(&[
-            "modules",
-            "hooks",
-            "mcpServers",
-            "lspServers",
-            "monitors",
-            "skills",
-            "commands",
-            "agents",
-            "outputStyles",
-            "themes",
-            "workflows",
-            "bin",
+            "modules", "hooks", "mcpServers", "lspServers", "monitors", "skills", "commands",
+            "agents", "outputStyles", "themes", "workflows", "bin",
         ])
     } else {
         Value::Null
@@ -431,7 +518,10 @@ fn render_json(
             object.insert("file".to_string(), Value::String(finding.file.clone()));
             object.insert("field".to_string(), Value::String(finding.field.clone()));
             object.insert("message".to_string(), Value::String(finding.message.clone()));
-            object.insert("fix".to_string(), Value::String(finding.fix.clone()));
+            object.insert(
+                "fix".to_string(),
+                finding.fix.clone().map(Value::String).unwrap_or(Value::Null),
+            );
             Value::Object(object)
         })
         .collect();
@@ -491,17 +581,6 @@ fn resolve_paths(argument: &str) -> (PathBuf, PathBuf) {
         let manifest = absolute.join(".claude-plugin").join("plugin.json");
         (absolute, manifest)
     }
-}
-
-fn icon_file_present(dir: &Path) -> bool {
-    [
-        dir.join(".claude-plugin").join("icon.png"),
-        dir.join(".claude-plugin").join("icon.svg"),
-        dir.join("assets").join("icon.png"),
-        dir.join("assets").join("icon.svg"),
-    ]
-    .iter()
-    .any(|path| path.is_file())
 }
 
 #[cfg(test)]

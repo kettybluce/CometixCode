@@ -95,15 +95,56 @@ fn with_readme_license_icon_has_no_directory_problems() {
     .unwrap();
     fs::write(dir.join("LICENSE"), "MIT\n").unwrap();
     fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
-    fs::write(dir.join(".claude-plugin").join("icon.png"), b"x").unwrap();
+    // A minimal PNG header declaring a 512x512 image (enough to be "usable").
+    let png: Vec<u8> = vec![
+        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
+        2, 0, 0, 0, 2, 0, 8, 6, 0, 0, 0,
+    ];
+    fs::write(dir.join(".claude-plugin").join("icon.png"), &png).unwrap();
     let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
     let text = stdout(&out);
     assert!(!text.contains("README_MISSING"), "out={text}");
     assert!(!text.contains("README_TRIVIAL"), "out={text}");
     assert!(!text.contains("LICENSE_MISSING"), "out={text}");
     assert!(!text.contains("ICON_MISSING"), "out={text}");
+    assert!(!text.contains("ICON_INVALID"), "out={text}");
     assert!(!text.contains("i Advice"), "out={text}");
+    // No problems: the explanatory line has no --profile directory tail.
+    assert!(text.contains("These plugin directory checks do not change the result below.\n"), "out={text}");
+    assert!(!text.contains("To fail on problems"), "out={text}");
     assert!(text.ends_with("√ Validation passed\n"), "out={text}");
+}
+
+#[test]
+fn unusable_icon_is_icon_invalid_warning() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT","author":{"name":"Me"}}"#);
+    fs::write(
+        dir.join("README.md"),
+        "# demo\n\nDemo plugin that helps you automate common tasks. It reads your project files, summarizes them, and suggests improvements for your workflow. Install it with /plugin install demo --marketplace owner/repo and enjoy the results every day. It is fast, safe, and easy to configure for any team.\n",
+    )
+    .unwrap();
+    fs::write(dir.join("LICENSE"), "MIT\n").unwrap();
+    fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+    fs::write(dir.join(".claude-plugin").join("icon.png"), b"xxx").unwrap();
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
+    assert_eq!(out.status.code(), Some(0), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("  > .claude-plugin/icon.png: Icon can\u{2019}t be used (ICON_INVALID)."),
+        "out={text}"
+    );
+    // ICON_INVALID has no Fix line.
+    assert!(!text.contains("Fix: Add a square PNG"), "out={text}");
+    assert!(text.ends_with("√ Validation passed\n"), "out={text}");
+
+    let j = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&j.stdout).unwrap();
+    let findings = v["directory"]["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["code"], "ICON_INVALID");
+    assert_eq!(findings[0]["file"], ".claude-plugin/icon.png");
+    assert_eq!(findings[0]["fix"], serde_json::Value::Null);
 }
 
 #[test]
