@@ -159,6 +159,9 @@ pub fn run_plugin_install(args: &[String]) -> i32 {
                 println!("{}", serde_json::to_string(&line).unwrap_or_default());
             } else {
                 println!("√ {}", result.message);
+                if let Some(note) = user_config_notice(&id) {
+                    println!("{note}");
+                }
             }
             0
         }
@@ -256,6 +259,43 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
         crate::utils::process_runtime::set_process_runtime_handle(runtime.handle().clone());
     }
     runtime.block_on(future)
+}
+
+/// The official "… userConfig options not yet set …" note shown after a fresh
+/// install of a plugin that declares `userConfig`, or `None` when all are set.
+fn user_config_notice(id: &str) -> Option<String> {
+    let install_path = {
+        let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
+        let guard = installed.lock().unwrap();
+        guard
+            .get("plugins")
+            .and_then(|plugins| plugins.get(id))
+            .and_then(Value::as_array)
+            .and_then(|installs| installs.first())
+            .and_then(|entry| entry.get("installPath"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)?
+    };
+    let manifest = std::fs::read_to_string(
+        std::path::Path::new(&install_path)
+            .join(".claude-plugin")
+            .join("plugin.json"),
+    )
+    .ok()
+    .and_then(|text| serde_json::from_str::<Value>(&text).ok())?;
+    let schema = manifest.get("userConfig").and_then(Value::as_object)?;
+    if schema.is_empty() {
+        return None;
+    }
+    let saved = crate::utils::plugins::plugin_options_storage::load_plugin_options(id);
+    let missing = schema.keys().filter(|key| saved.get(*key).is_none()).count();
+    if missing == 0 {
+        return None;
+    }
+    let noun = if missing == 1 { "option" } else { "options" };
+    Some(format!(
+        "{missing} userConfig {noun} not yet set — run /plugin configure {id} in CometixCode, or pass --config KEY=VALUE."
+    ))
 }
 
 #[cfg(test)]
