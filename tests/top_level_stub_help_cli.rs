@@ -46,6 +46,17 @@ fn bare_help_still_shows_main_help() {
 }
 
 #[test]
+fn remote_control_help_is_available_and_aliased() {
+    let out = run(&["remote-control", "--help"]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = stdout(&out);
+    assert!(text.contains("Remote Control - Control local sessions from cometix.ai/code"), "out={text}");
+    assert!(text.contains("USAGE\n  cometix remote-control [options]"), "out={text}");
+    let alias = run(&["rc", "--help"]);
+    assert_eq!(stdout(&alias), text);
+}
+
+#[test]
 fn background_and_review_commands_print_help() {
     for (args, expected_usage) in [
         (["attach", "--help"], "Usage: cometix attach <id|name>"),

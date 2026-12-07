@@ -102,6 +102,11 @@ Options:
   --log-file <p>    Log file (default: ~/.claude/daemon.log)
   --help, -h        Show this help";
 
+/// Official `remote-control`/`rc` help, copied verbatim; the portable binary
+/// name is substituted at print time so `claude`/`claude.ai` become
+/// `cometix`/`cometix.ai` while `Claude` (product) and `.claude` paths stay.
+const REMOTE_CONTROL: &str = include_str!("stub_remote_control.txt");
+
 fn help_for(command: &str) -> Option<&'static str> {
     match command {
         "install" => Some(INSTALL),
@@ -131,7 +136,10 @@ pub fn maybe_run(argv: &[String]) -> Option<i32> {
         .skip(1)
         .find(|arg| !arg.starts_with('-'))?
         .as_str();
-    let text = help_for(command)?;
+    let text = match command {
+        "remote-control" | "rc" => REMOTE_CONTROL.replace("claude", "cometix"),
+        _ => help_for(command)?.to_string(),
+    };
     println!("{text}");
     Some(0)
 }
