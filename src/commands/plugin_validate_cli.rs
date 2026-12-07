@@ -1,9 +1,10 @@
 //! Shell `plugin validate` command.
 //!
-//! Maps to: CC `plugin validate <path>`. Implements manifest validation (via the
-//! ported `PluginManifestSchema`) plus the plugin-directory checks (README,
-//! LICENSE, icon) and the resulting verdict. The output for a freshly-created
-//! plugin matches the official 2.1.332 CLI byte-for-byte.
+//! Maps to: CC `plugin validate <path>`. Manifest diagnostics come from the
+//! ported `utils::plugins::validate_plugin::validate_plugin_manifest` engine
+//! (errors + warnings); the "plugin directory checks" section (README/LICENSE/
+//! icon) and the verdict are rendered here. For a freshly-created plugin the
+//! human output matches the official 2.1.332 CLI byte-for-byte.
 //!
 //! Boundaries (documented): `--json` report, `--profile directory`, and the
 //! dynamic "advice" lines (e.g. README install-line) are not implemented yet.
@@ -69,58 +70,58 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     }
 
     let (plugin_dir, manifest_path) = resolve_paths(&path);
+    let manifest_display = manifest_path.display().to_string();
 
-    println!("Validating plugin manifest: {}", manifest_path.display());
+    println!("Validating plugin manifest: {manifest_display}");
     println!();
 
-    let mut manifest_errors: Vec<(String, String)> = Vec::new();
-    let mut manifest_value = Value::Null;
-    match std::fs::read_to_string(&manifest_path) {
-        Err(_) => manifest_errors.push((
+    let manifest_str = manifest_path.to_string_lossy().into_owned();
+    let mut errors: Vec<(String, String)> = Vec::new();
+    let mut warnings: Vec<(String, String)> = Vec::new();
+    let validated = crate::utils::process_runtime::block_on_from_sync(async move {
+        crate::utils::plugins::validate_plugin::validate_plugin_manifest(&manifest_str).await
+    });
+    match validated {
+        Some(Ok(result)) => {
+            errors = result.errors.into_iter().map(|e| (e.path, e.message)).collect();
+            warnings = result
+                .warnings
+                .into_iter()
+                .map(|w| (w.path, w.message))
+                .collect();
+        }
+        Some(Err(error)) => errors.push(("file".to_string(), error.to_string())),
+        None => errors.push((
             "file".to_string(),
-            format!("File not found: {}", manifest_path.display()),
+            format!("File not found: {manifest_display}"),
         )),
-        Ok(text) => match serde_json::from_str::<Value>(&text) {
-            Err(_) => manifest_errors.push((
-                "file".to_string(),
-                format!("Failed to parse {}: not valid JSON", manifest_path.display()),
-            )),
-            Ok(value) => {
-                manifest_value = value.clone();
-                if let Err(error) =
-                    crate::utils::zod::safe_parse(crate::utils::plugins::schemas::plugin_manifest_schema(), &value)
-                {
-                    for issue in &error.issues {
-                        let json = issue.to_json();
-                        let path = json["path"]
-                            .as_array()
-                            .map(|segments| {
-                                segments
-                                    .iter()
-                                    .map(|segment| segment.as_str().unwrap_or("").to_string())
-                                    .collect::<Vec<_>>()
-                                    .join(".")
-                            })
-                            .unwrap_or_default();
-                        let message = json["message"].as_str().unwrap_or("").to_string();
-                        manifest_errors.push((path, message));
-                    }
-                }
-            }
-        },
     }
 
-    if !manifest_errors.is_empty() {
-        let count = manifest_errors.len();
+    if !errors.is_empty() {
+        let count = errors.len();
         let noun = if count == 1 { "error" } else { "errors" };
         println!("× Found {count} {noun}:");
         println!();
-        for (path, message) in &manifest_errors {
+        for (path, message) in &errors {
+            println!("  > {path}: {message}");
+        }
+        println!();
+    }
+    if !warnings.is_empty() {
+        let count = warnings.len();
+        let noun = if count == 1 { "warning" } else { "warnings" };
+        println!("‼ Found {count} {noun}:");
+        println!();
+        for (path, message) in &warnings {
             println!("  > {path}: {message}");
         }
         println!();
     }
 
+    let manifest_value = std::fs::read_to_string(&manifest_path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null);
     let has_readme = plugin_dir.join("README.md").is_file();
     let has_license = plugin_dir.join("LICENSE").is_file()
         || plugin_dir.join("LICENSE.md").is_file()
@@ -142,7 +143,7 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     if !has_license {
         problems.push(("LICENSE", LICENSE_MSG, LICENSE_FIX));
     }
-    let warnings: Vec<(&str, &str, &str)> = if has_icon {
+    let directory_warnings: Vec<(&str, &str, &str)> = if has_icon {
         Vec::new()
     } else {
         vec![(".claude-plugin/plugin.json icon", ICON_MSG, ICON_FIX)]
@@ -164,12 +165,12 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
         }
         println!();
     }
-    if !warnings.is_empty() {
-        let count = warnings.len();
+    if !directory_warnings.is_empty() {
+        let count = directory_warnings.len();
         let noun = if count == 1 { "warning" } else { "warnings" };
         println!("‼ Found {count} plugin directory {noun}:");
         println!();
-        for (label, message, fix) in &warnings {
+        for (label, message, fix) in &directory_warnings {
             println!("  > {label}: {message}");
             println!("    Fix: {fix}");
         }
@@ -182,12 +183,15 @@ pub fn run_plugin_validate(args: &[String]) -> i32 {
     println!("The directory also runs a safety scan and a policy review that this command does not.");
     println!();
 
-    if manifest_errors.is_empty() {
-        println!("√ Validation passed");
-        0
-    } else {
+    if !errors.is_empty() {
         println!("× Validation failed");
         1
+    } else if !warnings.is_empty() {
+        println!("√ Validation passed with warnings");
+        0
+    } else {
+        println!("√ Validation passed");
+        0
     }
 }
 

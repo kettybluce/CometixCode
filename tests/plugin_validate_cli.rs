@@ -108,3 +108,34 @@ fn missing_path_reports_file_not_found() {
     assert!(text.contains("  > file: File not found: "), "out={text}");
     assert!(text.ends_with("× Validation failed\n"), "out={text}");
 }
+
+#[test]
+fn manifest_warnings_yield_passed_with_warnings() {
+    let f = Fixture::new();
+    // `category` is marketplace-only (warning) and author is missing (warning).
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"d","category":"x"}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
+    assert_eq!(out.status.code(), Some(0), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("‼ Found 2 warnings:"), "out={text}");
+    assert!(
+        text.contains("  > category: Field 'category' belongs in the marketplace entry (marketplace.json), not plugin.json."),
+        "out={text}"
+    );
+    assert!(text.contains("  > author: No author information provided."), "out={text}");
+    assert!(text.ends_with("√ Validation passed with warnings\n"), "out={text}");
+}
+
+#[test]
+fn name_with_spaces_is_an_error() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"p p","version":"1.0.0","description":"d"}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stdout(&out);
+    assert!(
+        text.contains("  > name: Plugin name cannot contain spaces. Use kebab-case (e.g., \"my-plugin\")"),
+        "out={text}"
+    );
+    assert!(text.ends_with("× Validation failed\n"), "out={text}");
+}
