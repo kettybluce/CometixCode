@@ -316,3 +316,10 @@ Hook event enum 已覆盖 `SessionStart/Setup/SessionEnd/UserPromptSubmit/PreToo
 5. 回写本文件状态、测试命令、提交号和未覆盖边界。
 
 因此，本文件是当前“全部缺失内容”的基线清单；后续任何“已完成”都必须以这里的条目和测试证据为准。
+
+
+### 11.9 CLI `--help` 全量审计（2026-12-07）
+
+对 50 个命令/子命令的 `--help` 与官方 2.1.332 做**对称归一**比较（把 `CometixCode`/`Claude Code`、`Cometix`/`Claude`、`cometix`/`claude`、`.claude`/`.cometix`、`claude.ai`/`cometix.ai` 折叠为同一记号）：**0 处结构性差异**。即本地 `--help` 文案与官方结构完全一致，仅产品名/路径记号不同（预期差异）。
+
+覆盖：`mcp` 全套（add/add-json/get/list/remove/reset-project-choices/login/logout/serve/add-from-claude-desktop）、`auth`/`doctor`/`auto-mode`/`import`/`purge`/`agents`、`plugin` 全套（含 `marketplace` 子命令）、`install`/`update`/`upgrade`/`gateway`/`setup-token`/`attach`/`logs`/`stop`/`kill`/`rm`/`respawn`/`ultrareview`/`daemon`/`remote-control`/`rc`。
