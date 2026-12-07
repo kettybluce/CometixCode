@@ -54,6 +54,7 @@ pub mod plugin_install_cli;
 pub mod plugin_marketplace_cli;
 pub mod plugin_tag_cli;
 pub mod plugin_update_cli;
+pub mod plugin_validate_cli;
 pub mod purge;
 pub mod reload_plugins;
 pub mod rename;

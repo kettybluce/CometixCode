@@ -210,6 +210,9 @@ pub fn maybe_run_plugin_cli(argv: &[String]) -> Option<i32> {
         }
         Some("prune") | Some("autoremove") => Some(run_prune(&rest[1..])),
         Some("tag") => Some(crate::commands::plugin_tag_cli::run_plugin_tag(&rest[1..])),
+        Some("validate") => {
+            Some(crate::commands::plugin_validate_cli::run_plugin_validate(&rest[1..]))
+        }
         Some("marketplace") => {
             crate::commands::plugin_marketplace_cli::run_plugin_marketplace(&rest[1..])
         }

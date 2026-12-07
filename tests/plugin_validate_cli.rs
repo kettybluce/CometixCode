@@ -1,0 +1,110 @@
+//! Real-binary acceptance tests for `cometix plugin validate` (fresh-plugin case).
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+struct Fixture {
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("cometix-validate-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        Self { root }
+    }
+
+    fn plugin(&self, manifest: &str) -> PathBuf {
+        let dir = self.root.join("p");
+        fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+        fs::write(dir.join(".claude-plugin").join("plugin.json"), manifest).unwrap();
+        dir
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_cometix"))
+            .args(args)
+            .current_dir(&self.root)
+            .env_clear()
+            .env("HOME", &self.root)
+            .env("USERPROFILE", &self.root)
+            .env("CLAUDE_CONFIG_DIR", self.root.join("cfg"))
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            .env("DISABLE_TELEMETRY", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+#[test]
+fn fresh_plugin_reports_directory_checks_and_passes() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"A demo plugin","author":{"name":"Me"}}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
+    assert_eq!(out.status.code(), Some(0), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.starts_with("Validating plugin manifest: "), "out={text}");
+    assert!(text.contains("Plugin directory checks for "), "out={text}");
+    assert!(text.contains("× Found 2 problems the plugin directory refuses a submission for:"), "out={text}");
+    assert!(text.contains("  > README.md: README missing (README_MISSING)."), "out={text}");
+    assert!(text.contains("  > LICENSE: License missing (LICENSE_MISSING)."), "out={text}");
+    assert!(text.contains("‼ Found 1 plugin directory warning:"), "out={text}");
+    assert!(text.contains("  > .claude-plugin/plugin.json icon: No icon (ICON_MISSING)."), "out={text}");
+    assert!(text.contains("These plugin directory checks do not change the result below."), "out={text}");
+    assert!(text.ends_with("√ Validation passed\n"), "out={text}");
+}
+
+#[test]
+fn invalid_manifest_fails_with_schema_message() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":""}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
+    assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("× Found 1 error:"), "out={text}");
+    assert!(text.contains("  > name: Plugin name cannot be empty"), "out={text}");
+    assert!(text.ends_with("× Validation failed\n"), "out={text}");
+}
+
+#[test]
+fn with_readme_license_icon_has_no_directory_problems() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"A demo plugin","license":"MIT","author":{"name":"Me"}}"#);
+    fs::write(dir.join("README.md"), "This plugin does things.\n").unwrap();
+    fs::write(dir.join("LICENSE"), "MIT\n").unwrap();
+    fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+    fs::write(dir.join(".claude-plugin").join("icon.png"), b"x").unwrap();
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy()]);
+    let text = stdout(&out);
+    assert!(!text.contains("README_MISSING"), "out={text}");
+    assert!(!text.contains("LICENSE_MISSING"), "out={text}");
+    assert!(!text.contains("ICON_MISSING"), "out={text}");
+    assert!(text.ends_with("√ Validation passed\n"), "out={text}");
+}
+
+#[test]
+fn missing_path_reports_file_not_found() {
+    let f = Fixture::new();
+    let out = f.run(&["plugin", "validate", "definitely/missing/path"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stdout(&out);
+    assert!(text.contains("  > file: File not found: "), "out={text}");
+    assert!(text.ends_with("× Validation failed\n"), "out={text}");
+}
