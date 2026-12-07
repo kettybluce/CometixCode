@@ -1,0 +1,46 @@
+//! Real-binary acceptance tests for `--help` on top-level commands that need a
+//! network/server to run (install/update/setup-token/gateway).
+
+use std::process::{Command, Output};
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cometix"))
+        .args(args)
+        .env_clear()
+        .env("HOME", std::env::temp_dir())
+        .env("USERPROFILE", std::env::temp_dir())
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .env("DISABLE_TELEMETRY", "1")
+        .output()
+        .unwrap()
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn stub_commands_print_real_help_and_exit_zero() {
+    for (args, expected_usage) in [
+        (["install", "--help"], "Usage: cometix install [options] [target]"),
+        (["update", "--help"], "Usage: cometix update|upgrade [options]"),
+        (["upgrade", "--help"], "Usage: cometix update|upgrade [options]"),
+        (["setup-token", "--help"], "Usage: cometix setup-token [options]"),
+        (["gateway", "--help"], "Usage: cometix gateway [options]"),
+    ] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(0), "args={args:?}");
+        assert!(
+            stdout(&out).starts_with(expected_usage),
+            "args={args:?} out={}",
+            stdout(&out)
+        );
+    }
+}
+
+#[test]
+fn bare_help_still_shows_main_help() {
+    let out = run(&["--help"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(stdout(&out).starts_with("Usage: cometix [options] [prompt]"));
+}

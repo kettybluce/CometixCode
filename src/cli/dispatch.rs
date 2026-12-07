@@ -132,6 +132,13 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
         return Some(0);
     }
 
+    // `--help` for top-level commands that need network/server to run but still
+    // print real help on the official CLI (install/update/setup-token/gateway).
+    // Runs before the generic `--help` path so `gateway --help` isn't swallowed.
+    if let Some(code) = crate::commands::top_level_stub_help::maybe_run(&config.argv) {
+        return Some(code);
+    }
+
     if config.show_help {
         CliConfig::print_help();
         return Some(0);

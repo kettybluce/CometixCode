@@ -136,14 +136,14 @@
 | `agents` | `--json`, `--all`, `--cwd`、派发默认参数 | 顶层 shell 已接入：`agents --json`（含 `--all`/`--cwd`）输出活动会话 JSON 数组，本 build 无后台会话故为 `[]`（与官方一致）；非 `--json` 在非 TTY 下输出官方等同提示（`requires an interactive terminal (output is piped or redirected) — use … --json for a machine-readable list`，二进制名替换为 cometix）并 exit 1；`--help`、参数值消费对齐。真实后台会话管理（supervisor/attach/stop/agent view 交互）未实现 |
 | `auto-mode` | `config`, `critique`, `defaults`, `reset` | 已实现：`defaults` 与冻结原版规则逐字节一致（allow 16 / soft_deny 72 / hard_deny 1 / environment 21），`--label` 过滤一致；`config` 只合并 user/flag/policy 来源，支持 `$defaults`、空数组和 `--settings`，与原版逐字节一致；`reset` 只删除 `autoMode`，确认、`-y`、非法 JSON 边界通过。真实二进制 8/8。已知差异：多顶层键文件的 reset 键顺序不同，JSON 语义一致；`critique` 仅验证无自定义规则时不调用模型，真实模型 side query 未验 |
 | `doctor` | 安装、settings、Remote Control、OTel 只读诊断 | 顶层 CLI 已接入：复用 `utils/doctor_diagnostic` 与交互 `/doctor` 共享的数据模型，打印安装类型/版本/平台/路径/搜索/自动更新/问题清单文本报告，有真实二进制测试。远程策略、OTel、安装修复等需网络或副作用的项目未覆盖 |
-| `gateway` | `--config` 企业 gateway 进程 | 缺失 |
+| `gateway` | `--config` 企业 gateway 进程 | 缺失（`--help` 文案已与官方对齐；执行需企业服务端） |
 | `import` | `codex/gemini/cursor`, `--dry-run`, `--yes` | 已实现（仅 2.1.332 未开放契约）：`--help`、unavailable 文案、未知选项与 `--` 边界和原版一致，真实二进制 5/5，17/17 命令对比一致，不写 settings。原版 2.1.332 同样不执行导入，因此没有可对齐的导入行为；不宣称集成已可用 |
-| `install` | `stable/latest/version`, `--force` | 缺失 |
+| `install` | `stable/latest/version`, `--force` | 缺失（`--help` 文案已与官方对齐；执行需下载原生构建） |
 | `purge` | 项目数据清理、`--dry-run/-y/-i/--all` | 已实现：删除项目 transcripts/memory 目录与 `~/.claude.json` 的 `projects[path]` 条目；支持 `[path]`（默认 cwd git root）、`--all`（整 projects 目录+全部条目）、`--dry-run`、`-y/--yes`、`-i/--interactive` 及无 `-y` 时的单次确认/`Aborted.`。输出 envelope、item 计数、错误文案（unknown option / too many arguments / `Cannot specify both a path and --all.` / no-state）与原版逐字节一致。8 项真实二进制验收 + 5 项单元测试。file-history 与 tasks 目录实测原版也未删除，按实测行为对齐。2.1.332 复验：空态提示为 `No Claude Code project data found for <path> under <cfg>.`（data，非 state）已对齐 |
 | `remote-control`/`rc` | server mode、命名、恢复 | 缺失 |
 | `respawn` | 指定 session 或 `--all` | 缺失 |
 | `attach/logs/stop/kill/rm` | 后台 session 生命周期 | 缺失 |
-| `setup-token` | 长期 OAuth token 输出 | 缺失 |
+| `setup-token` | 长期 OAuth token 输出 | 缺失（`--help` 文案已与官方对齐；执行需订阅账户 OAuth） |
 | `ultrareview` | cloud multi-agent review、`--json/--post/--timeout` | 入口存在但被 `ultrareview_enabled() -> false` 隐藏，顶层缺失 |
 | `daemon` | supervisor `logs/run/status/stop` | 缺失 |
 
