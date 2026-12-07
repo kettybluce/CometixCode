@@ -64,6 +64,19 @@ pub fn run_plugin_tag(args: &[String]) -> i32 {
     );
     let sep = std::path::MAIN_SEPARATOR;
     let rel_manifest = format!(".claude-plugin{sep}plugin.json");
+    // A `[path]` that does not exist is reported as such (official message),
+    // before looking for the manifest.
+    if !root.exists() {
+        let abs = if root.is_absolute() {
+            root.clone()
+        } else {
+            std::env::current_dir().unwrap_or_default().join(&root)
+        };
+        let display = abs.to_string_lossy().into_owned();
+        let display = display.strip_prefix(r"\\?\").unwrap_or(&display);
+        println!("× Path not found: {display}");
+        return 1;
+    }
     let manifest = root.join(".claude-plugin").join("plugin.json");
 
     let Ok(text) = std::fs::read_to_string(&manifest) else {
