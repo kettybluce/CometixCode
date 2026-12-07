@@ -1183,6 +1183,10 @@ pub fn plugin_manifest_schema() -> &'static Schema {
                 .map(|(name, field)| (name, field.optional()))
                 .collect::<Vec<_>>()
         });
+        // `$schema` is a JSON-schema pointer, not a plugin field: the official
+        // developer validator accepts it on a manifest, so it must not trip the
+        // strict unknown-key check. Ignored for all other purposes.
+        fields.push(("$schema", zod::string().optional()));
         zod::object(fields)
     })
 }

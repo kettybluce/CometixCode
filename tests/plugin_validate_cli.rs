@@ -226,6 +226,28 @@ fn json_provides_includes_hooks_mcp_lsp_styles_and_privacy() {
 }
 
 #[test]
+fn schema_pointer_key_is_accepted_by_strict_validation() {
+    let f = Fixture::new();
+    let dir = f.plugin(
+        r#"{"$schema":"https://anthropic.com/claude-code/plugin.schema.json","name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT","author":{"name":"Me"}}"#,
+    );
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["manifest"]["errors"], serde_json::json!([]));
+    assert_eq!(v["success"], serde_json::json!(true));
+}
+
+#[test]
+fn root_skill_is_reported_as_plugin_skill() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"Demo plugin","license":"MIT","author":{"name":"Me"}}"#);
+    fs::write(dir.join("SKILL.md"), "---\nname: demo\ndescription: root skill\n---\n\nbody\n").unwrap();
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["provides"]["skills"], serde_json::json!(["demo:demo"]));
+}
+
+#[test]
 fn short_readme_is_trivial_and_gets_install_line_advice() {
     let f = Fixture::new();
     let dir = f.plugin(r#"{"name":"demo2","version":"1.0.0","description":"Q plugin","license":"MIT","author":{"name":"Me"}}"#);

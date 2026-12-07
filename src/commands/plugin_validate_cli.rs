@@ -638,7 +638,11 @@ fn build_provides(dir: &Path, manifest: &Value, plugin: &str) -> Provides {
         }
     }
 
-    // skills (skills/<dir>/SKILL.md)
+    // skills (skills/<dir>/SKILL.md, plus a root SKILL.md meaning the plugin
+    // itself is a skill)
+    if dir.join("SKILL.md").is_file() {
+        provides.skills.push(plugin.to_string());
+    }
     if let Ok(entries) = std::fs::read_dir(dir.join("skills")) {
         for entry in entries.flatten() {
             let path = entry.path();
