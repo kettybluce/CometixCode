@@ -139,3 +139,59 @@ fn name_with_spaces_is_an_error() {
     );
     assert!(text.ends_with("× Validation failed\n"), "out={text}");
 }
+
+#[test]
+fn json_report_shape_for_fresh_plugin() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"A demo plugin","author":{"name":"Me"}}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    assert_eq!(out.status.code(), Some(0), "stderr={}", stderr(&out));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["success"], serde_json::json!(true));
+    assert_eq!(v["strict"], serde_json::json!(false));
+    assert!(v["target"].as_str().unwrap().ends_with("plugin.json"));
+    assert_eq!(v["manifest"]["type"], "plugin");
+    assert_eq!(v["manifest"]["errors"], serde_json::json!([]));
+    assert_eq!(v["manifest"]["notes"], serde_json::json!([]));
+    assert_eq!(v["manifest"]["gatingHooks"], serde_json::json!([]));
+    assert_eq!(v["contents"], serde_json::json!([]));
+    assert_eq!(v["provides"]["skills"], serde_json::json!([]));
+    assert_eq!(v["hosts"]["declared"]["plugin"], serde_json::json!(false));
+    assert_eq!(v["advice"], serde_json::json!([]));
+    let codes: Vec<String> = v["directory"]["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(codes, vec!["README_MISSING", "LICENSE_MISSING", "ICON_MISSING"]);
+}
+
+#[test]
+fn json_report_for_invalid_manifest_has_null_provides() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":""}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    assert_eq!(out.status.code(), Some(1));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["success"], serde_json::json!(false));
+    assert_eq!(v["provides"], serde_json::Value::Null);
+    assert_eq!(v["hosts"], serde_json::Value::Null);
+    let first = &v["manifest"]["errors"][0];
+    assert_eq!(first["path"], "name");
+    assert_eq!(first["message"], "Plugin name cannot be empty");
+    assert_eq!(first["code"], serde_json::Value::Null);
+}
+
+#[test]
+fn json_report_for_warnings_sets_success_true() {
+    let f = Fixture::new();
+    let dir = f.plugin(r#"{"name":"demo","version":"1.0.0","description":"d","category":"x"}"#);
+    let out = f.run(&["plugin", "validate", &dir.to_string_lossy(), "--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["success"], serde_json::json!(true));
+    assert_eq!(v["manifest"]["warnings"].as_array().unwrap().len(), 2);
+    assert_eq!(v["manifest"]["warnings"][0]["path"], "category");
+    assert_eq!(v["manifest"]["warnings"][0]["code"], serde_json::Value::Null);
+}
