@@ -1708,14 +1708,18 @@ fn run_mcp_add_cli(args: &[String]) -> anyhow::Result<()> {
         }
         _ => unreachable!(),
     };
+    // Windows canonical paths carry a `\\?\` verbatim prefix that the official
+    // output never shows.
+    let display_path = path.to_string_lossy();
+    let display_path = display_path.strip_prefix(r"\\?\").unwrap_or(&display_path);
     if scope == crate::services::mcp::types::ConfigScope::Local {
         let project = crate::utils::config::normalize_project_path(
             &crate::utils::config::get_project_path_for_config().to_string_lossy(),
         );
         let project = project.strip_prefix("//?/").unwrap_or(&project).to_string();
-        println!("File modified: {} [project: {project}]", path.display());
+        println!("File modified: {display_path} [project: {project}]");
     } else {
-        println!("File modified: {}", path.display());
+        println!("File modified: {display_path}");
     }
     Ok(())
 }
