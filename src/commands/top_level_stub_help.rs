@@ -37,12 +37,60 @@ Options:
   --config <path>  Path to gateway YAML config
   -h, --help       Display help for command";
 
+const ATTACH: &str = "Usage: cometix attach <id|name>
+
+  Open the background session in this terminal. \u{2190} returns to agent view, Ctrl+Z drops back to your shell. The session keeps running either way. Part of the session name works in place of the id. Put a name with spaces in quotes.";
+
+const LOGS: &str = "Usage: cometix logs <id|name>
+
+  Print the background session's recent terminal output. Part of the session name works in place of the id. Put a name with spaces in quotes.";
+
+const STOP: &str = "Usage: cometix stop <id>
+
+  Stop a background session. Its conversation is kept; resume it later with `cometix attach <id>`.";
+
+const RM: &str = "Usage: cometix rm <id> [--discard-unpushed <commit>@<worktree-id>] [--force-remove-worktree <worktree-id>]
+
+  If it's safe, remove a background session from the list and delete its worktree. Its conversation is kept: `cometix --resume` lists it. Unlike `stop`, works on already-exited sessions.
+  --discard-unpushed <commit>@<worktree-id>  also discard the worktree's unpushed commits (and any uncommitted changes) while it is still the same worktree at that commit \u{2014} pass the value a previous 'cometix rm <id>' reported
+  --force-remove-worktree <worktree-id>      delete the worktree directory even though the WorktreeRemove hook or git couldn't remove it (its repository must list it as a worktree, or have dropped it in a removal that couldn't delete it; no uncommitted changes to tracked files, submodules included; the branch is kept) \u{2014} pass the value a previous 'cometix rm <id>' reported";
+
+const RESPAWN: &str = "Usage: cometix respawn <id>|--all
+
+  Restart a background session (or all of them) so it picks up the current Claude binary.";
+
+const ULTRAREVIEW: &str = "Usage: cometix ultrareview [target] [options]
+
+Run a cloud-hosted multi-agent code review of the current branch (or a PR number
+/ base branch) and print the findings
+
+Options:
+  -h, --help           Display help for command
+  --json               Print the raw bugs.json payload instead of formatted
+                       findings
+  --no-post            Don't post the findings to the PR (the default)
+  --post               Post the finished review's findings to the PR as you (PR
+                       targets only; one plain comment, not a review)
+  --timeout <minutes>  Maximum minutes to wait for the review to finish
+                       (default: 45)
+  --trust-workspace    Trust the current folder for this run only, without
+                       asking (for scripts and CI). Takes no value: put a PR
+                       number or base branch before it. Use it only on folders
+                       you trust: the folder's git configuration and Claude Code
+                       project settings can run programs";
+
 fn help_for(command: &str) -> Option<&'static str> {
     match command {
         "install" => Some(INSTALL),
         "update" | "upgrade" => Some(UPDATE),
         "setup-token" => Some(SETUP_TOKEN),
         "gateway" => Some(GATEWAY),
+        "attach" => Some(ATTACH),
+        "logs" => Some(LOGS),
+        "stop" | "kill" => Some(STOP),
+        "rm" => Some(RM),
+        "respawn" => Some(RESPAWN),
+        "ultrareview" => Some(ULTRAREVIEW),
         _ => None,
     }
 }

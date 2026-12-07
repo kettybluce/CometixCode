@@ -44,3 +44,24 @@ fn bare_help_still_shows_main_help() {
     assert_eq!(out.status.code(), Some(0));
     assert!(stdout(&out).starts_with("Usage: cometix [options] [prompt]"));
 }
+
+#[test]
+fn background_and_review_commands_print_help() {
+    for (args, expected_usage) in [
+        (["attach", "--help"], "Usage: cometix attach <id|name>"),
+        (["logs", "--help"], "Usage: cometix logs <id|name>"),
+        (["stop", "--help"], "Usage: cometix stop <id>"),
+        (["kill", "--help"], "Usage: cometix stop <id>"),
+        (["rm", "--help"], "Usage: cometix rm <id>"),
+        (["respawn", "--help"], "Usage: cometix respawn <id>|--all"),
+        (["ultrareview", "--help"], "Usage: cometix ultrareview [target] [options]"),
+    ] {
+        let out = run(&args);
+        assert_eq!(out.status.code(), Some(0), "args={args:?}");
+        assert!(
+            stdout(&out).starts_with(expected_usage),
+            "args={args:?} out={}",
+            stdout(&out)
+        );
+    }
+}
