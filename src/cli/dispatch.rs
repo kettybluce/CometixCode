@@ -227,6 +227,28 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
         return Some(crate::cli::print::run(config));
     }
 
+    // Non-interactive invocation (piped stdin) with no prompt and no `-p`:
+    // the official CLI enters print mode and, with no input, reports the same
+    // error as `-p`. Consume stdin so an empty pipe is detected.
+    if !cfg!(test)
+        && !config.print
+        && config.prompt.is_none()
+        && !{
+            use std::io::IsTerminal;
+            std::io::stdin().is_terminal()
+        }
+    {
+        use std::io::Read;
+        let mut buffer = String::new();
+        let _ = std::io::stdin().read_to_string(&mut buffer);
+        if buffer.trim().is_empty() {
+            eprintln!(
+                "Error: Input must be provided either through stdin or as a prompt argument when using --print"
+            );
+            return Some(1);
+        }
+    }
+
     // Interactive prompt-only without -p is Partial: allowed (typed later in REPL).
     None
 }

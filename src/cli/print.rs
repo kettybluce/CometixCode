@@ -96,7 +96,7 @@ pub fn run(config: &CliConfig) -> i32 {
     crate::utils::tls_provider::install_crypto_provider();
     crate::utils::debug::init_from_parts(
         config.debug || config.mcp_debug,
-        true,
+        config.debug_to_stderr || crate::utils::debug::debug_to_stderr_flag(),
         config.debug_file.clone(),
         config.debug_filter.as_deref(),
     );
@@ -223,7 +223,7 @@ pub fn run(config: &CliConfig) -> i32 {
 
     let prompt = match read_prompt(config) {
         Ok(prompt) if !prompt.is_empty() => prompt,
-        Ok(_) => return fail("print mode requires a prompt on argv or stdin"),
+        Ok(_) => return fail("Input must be provided either through stdin or as a prompt argument when using --print"),
         Err(error) => return fail(&error),
     };
     let started = std::time::Instant::now();
