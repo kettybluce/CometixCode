@@ -247,6 +247,12 @@ pub fn run(config: &CliConfig) -> i32 {
         Ok(_) => return fail("Input must be provided either through stdin or as a prompt argument when using --print"),
         Err(error) => return fail(&error),
     };
+    // Headless mode reports not-logged-in before any request, like the official
+    // CLI (stdout, exit 1).
+    if !crate::utils::auth::get_auth_token_source().has_token {
+        println!("Not logged in \u{00b7} Please run /login");
+        return 1;
+    }
     let started = std::time::Instant::now();
     let outcome = match runtime.block_on(async {
         let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
