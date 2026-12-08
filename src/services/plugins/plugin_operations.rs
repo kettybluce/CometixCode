@@ -659,40 +659,72 @@ pub async fn disable_plugin_op(
 }
 /// Maps to: CC pluginOperations.ts:782-812#disableAllPluginsOp.
 pub async fn disable_all_plugins_op() -> anyhow::Result<PluginOperationResult> {
-    let enabled = get_plugin_editable_scopes();
-    if enabled.is_empty() {
+    use crate::utils::settings::SettingSource;
+    // Disable in one pass so a plugin that another depends on can go together
+    // with its dependent (no per-plugin reverse-dependency block).
+    let mut disabled: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for source in [SettingSource::User, SettingSource::Project, SettingSource::Local] {
+        let Some(entries) = get_enabled_plugins_raw(source) else {
+            continue;
+        };
+        let mut changed = false;
+        let mut new_entries = entries.clone();
+        for (id, value) in &entries {
+            if value == &Value::Bool(true) || value.is_array() {
+                new_entries.insert(id.clone(), Value::Bool(false));
+                disabled.insert(id.clone());
+                changed = true;
+            }
+        }
+        if changed
+            && let Err(error) = update_settings_for_source(
+                source,
+                &Map::from_iter([("enabledPlugins".into(), Value::Object(new_entries))]),
+            )
+        {
+            return Ok(PluginOperationResult {
+                message: format!("Failed to disable plugins: {error}"),
+                ..Default::default()
+            });
+        }
+    }
+    // Built-in plugins default to enabled; explicitly disable them in user settings.
+    let mut user_entries = get_enabled_plugins_raw(SettingSource::User).unwrap_or_default();
+    let mut builtin_changed = false;
+    for id in crate::commands::plugin_cli::builtin_plugin_ids() {
+        if user_entries.get(&id) == Some(&Value::Bool(false)) {
+            continue;
+        }
+        user_entries.insert(id.clone(), Value::Bool(false));
+        disabled.insert(id);
+        builtin_changed = true;
+    }
+    if builtin_changed
+        && let Err(error) = update_settings_for_source(
+            SettingSource::User,
+            &Map::from_iter([("enabledPlugins".into(), Value::Object(user_entries))]),
+        )
+    {
+        return Ok(PluginOperationResult {
+            message: format!("Failed to disable plugins: {error}"),
+            ..Default::default()
+        });
+    }
+    clear_all_caches();
+    let count = disabled.len();
+    if count == 0 {
         return Ok(PluginOperationResult {
             success: true,
             message: "No enabled plugins to disable".into(),
             ..Default::default()
         });
     }
-    let mut disabled = Vec::new();
-    let mut errors = Vec::new();
-    for (id, _) in enabled {
-        let result = set_plugin_enabled_op(&id, false, None).await?;
-        if result.success {
-            disabled.push(id);
-        } else {
-            errors.push(format!("{id}: {}", result.message));
-        }
-    }
-    let base = format!(
-        "Disabled {} {}",
-        disabled.len(),
-        if disabled.len() == 1 {
-            "plugin"
-        } else {
-            "plugins"
-        }
-    );
     Ok(PluginOperationResult {
-        success: errors.is_empty(),
-        message: if errors.is_empty() {
-            base
-        } else {
-            format!("{base}, {} failed:\n{}", errors.len(), errors.join("\n"))
-        },
+        success: true,
+        message: format!(
+            "Disabled {count} {}",
+            if count == 1 { "plugin" } else { "plugins" }
+        ),
         ..Default::default()
     })
 }

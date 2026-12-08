@@ -120,6 +120,14 @@ const BUILTIN_PLUGINS: &[(&str, bool)] = &[
     ("cc-plugin-privacy", false),
 ];
 
+/// The `<name>@builtin` ids of the built-in plugins (for `disable --all`).
+pub(crate) fn builtin_plugin_ids() -> Vec<String> {
+    BUILTIN_PLUGINS
+        .iter()
+        .map(|(name, _)| format!("{name}@builtin"))
+        .collect()
+}
+
 fn builtin_rows(enabled: &Value) -> Vec<BuiltinRow> {
     BUILTIN_PLUGINS
         .iter()
@@ -220,7 +228,11 @@ fn run_toggle(kind: &str, args: &[String]) -> i32 {
         let arg = &args[index];
         match arg.as_str() {
             "--json" => json = true,
-            "-a" | "--all" => all = true,
+            "-a" | "--all" if kind == "disable" => all = true,
+            "-a" | "--all" => {
+                eprintln!("error: unknown option '{arg}'");
+                return 1;
+            }
             "-s" | "--scope" => {
                 index += 1;
                 match args.get(index) {
