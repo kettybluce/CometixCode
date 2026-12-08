@@ -194,4 +194,19 @@ fn install_pulls_manifest_dependencies() {
     let ids = f.installed_ids();
     assert!(ids.contains(&"parent@dm".to_string()), "ids={ids:?}");
     assert!(ids.contains(&"child@dm".to_string()), "ids={ids:?}");
+
+    // Uninstalling a plugin that another enabled plugin depends on succeeds but
+    // warns who still requires it.
+    let child = f.run(&["plugin", "uninstall", "child@dm"]);
+    assert!(child.status.success(), "stderr={}", stderr(&child));
+    assert!(
+        stdout(&child).contains("√ Successfully uninstalled plugin: child (scope: user) — warning: required by parent"),
+        "out={}",
+        stdout(&child)
+    );
+
+    // After removing the parent, prune cleans up the orphaned dependency.
+    assert!(f.run(&["plugin", "uninstall", "parent@dm"]).status.success());
+    assert!(f.run(&["plugin", "prune"]).status.success());
+    assert!(!f.installed_ids().contains(&"child@dm".to_string()));
 }

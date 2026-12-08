@@ -84,8 +84,60 @@ pub struct PluginUpdateResult {
     pub scope: Option<PluginScope>,
 }
 /// Maps to: CC pluginOperations.ts:180-201#findPluginInSettings.
-fn find_plugin_in_settings(plugin: &str) -> Option<(String, PluginScope)> {
-    for scope in [PluginScope::Local, PluginScope::Project, PluginScope::User] {
+/// Reverse dependents computed from installed plugins' on-disk manifests, since
+/// the loaded manifest may omit `dependencies`.
+fn reverse_dependents_from_disk(target_id: &str) -> Vec<String> {
+    let target_name = parse_plugin_identifier(target_id).name;
+    let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
+    let guard = installed.lock().unwrap();
+    let Some(plugins) = guard.get("plugins").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (pid, installs) in plugins {
+        if pid == target_id {
+            continue;
+        }
+        let Some(path) = installs
+            .as_array()
+            .and_then(|array| array.first())
+            .and_then(|entry| entry.get("installPath"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let manifest = std::path::Path::new(path)
+            .join(".claude-plugin")
+            .join("plugin.json");
+        let Ok(text) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(declared) = value.get("dependencies").and_then(Value::as_array) else {
+            continue;
+        };
+        for dep in declared.iter().filter_map(Value::as_str) {
+            let qualified = qualify_dependency(dep, pid);
+            let has_marketplace = parse_plugin_identifier(&qualified)
+                .marketplace
+                .is_some_and(|m| !m.is_empty());
+            let matches = if has_marketplace {
+                qualified == target_id
+            } else {
+                parse_plugin_identifier(dep).name == target_name
+            };
+            if matches {
+                out.push(parse_plugin_identifier(pid).name);
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn find_plugin_in_settings(plugin: &str) -> Option<(String, PluginScope)> {    for scope in [PluginScope::Local, PluginScope::Project, PluginScope::User] {
         let entries =
             get_enabled_plugins_raw(SettingSource::from(scope_to_setting_source(scope).unwrap()))
                 .unwrap_or_default();
@@ -371,7 +423,14 @@ pub async fn uninstall_plugin_op(
             crate::utils::plugins::plugin_directories::delete_plugin_data_dir(&id).await;
         }
     }
-    let deps = find_reverse_dependents(&id, &all);
+    let mut deps = find_reverse_dependents(&id, &all);
+    // The loader may not carry manifest-declared `dependencies`, so also scan
+    // installed plugins' source manifests on disk.
+    for dep in reverse_dependents_from_disk(&id) {
+        if !deps.contains(&dep) {
+            deps.push(dep);
+        }
+    }
     let suffix = format_reverse_dependents_suffix(Some(&deps));
     Ok(PluginOperationResult {
         success: true,
