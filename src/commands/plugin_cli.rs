@@ -945,6 +945,15 @@ fn render_available(
 /// Available plugins across configured marketplaces (from each marketplace's
 /// catalog). Only directory/local marketplaces are fully exercised locally.
 async fn collect_available() -> Vec<Value> {
+    let installed_ids: std::collections::HashSet<String> = {
+        let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
+        let guard = installed.lock().unwrap();
+        guard
+            .get("plugins")
+            .and_then(Value::as_object)
+            .map(|plugins| plugins.keys().cloned().collect())
+            .unwrap_or_default()
+    };
     let mut names: Vec<String> = known_marketplace_names().into_iter().collect();
     names.sort();
     let mut out = Vec::new();
@@ -963,11 +972,13 @@ async fn collect_available() -> Vec<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
+            let plugin_id = format!("{name}@{marketplace}");
+            // `available` means "not already installed".
+            if installed_ids.contains(&plugin_id) {
+                continue;
+            }
             let mut object = Map::new();
-            object.insert(
-                "pluginId".to_string(),
-                Value::String(format!("{name}@{marketplace}")),
-            );
+            object.insert("pluginId".to_string(), Value::String(plugin_id));
             object.insert("name".to_string(), Value::String(name.clone()));
             if let Some(description) = plugin.get("description") {
                 object.insert("description".to_string(), description.clone());
