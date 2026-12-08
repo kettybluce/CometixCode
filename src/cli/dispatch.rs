@@ -152,6 +152,29 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
         return Some(0);
     }
 
+    // Non-interactive invocation (piped stdin) with no prompt and no `-p`:
+    // the official CLI enters print mode and, with no input, reports the same
+    // error as `-p`. Consume stdin so an empty pipe is detected. Placed before
+    // the `--no-session-persistence` check, which the input error preempts.
+    if !cfg!(test)
+        && !config.print
+        && config.prompt.is_none()
+        && !{
+            use std::io::IsTerminal;
+            std::io::stdin().is_terminal()
+        }
+    {
+        use std::io::Read;
+        let mut buffer = String::new();
+        let _ = std::io::stdin().read_to_string(&mut buffer);
+        if buffer.trim().is_empty() {
+            eprintln!(
+                "Error: Input must be provided either through stdin or as a prompt argument when using --print"
+            );
+            return Some(1);
+        }
+    }
+
     // Maps to CC `main.tsx` validation: this negated option is print-only.
     if config.session_persistence == Some(false) && !config.print {
         eprintln!("Error: --no-session-persistence can only be used with --print mode.");
@@ -225,28 +248,6 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
     // structured stdout protocol instead of entering the retained TUI.
     if config.print {
         return Some(crate::cli::print::run(config));
-    }
-
-    // Non-interactive invocation (piped stdin) with no prompt and no `-p`:
-    // the official CLI enters print mode and, with no input, reports the same
-    // error as `-p`. Consume stdin so an empty pipe is detected.
-    if !cfg!(test)
-        && !config.print
-        && config.prompt.is_none()
-        && !{
-            use std::io::IsTerminal;
-            std::io::stdin().is_terminal()
-        }
-    {
-        use std::io::Read;
-        let mut buffer = String::new();
-        let _ = std::io::stdin().read_to_string(&mut buffer);
-        if buffer.trim().is_empty() {
-            eprintln!(
-                "Error: Input must be provided either through stdin or as a prompt argument when using --print"
-            );
-            return Some(1);
-        }
     }
 
     // Interactive prompt-only without -p is Partial: allowed (typed later in REPL).

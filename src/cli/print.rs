@@ -146,10 +146,31 @@ pub fn run(config: &CliConfig) -> i32 {
         return fail(&format!("invalid input format `{input_format}`"));
     }
     if input_format == "stream-json" && format != "stream-json" {
-        return fail("--input-format=stream-json requires output-format=stream-json");
+        return fail("--input-format=stream-json requires output-format=stream-json.");
     }
     if !matches!(format.as_str(), "text" | "json" | "stream-json") {
         return fail(&format!("unsupported output format `{format}`"));
+    }
+    // A permission bridge flag with no prompt/`-p` input is preempted by the
+    // "input must be provided" error (official checks prompt availability
+    // before these flag combinations).
+    if (config.permission_prompt_tool.is_some()
+        || config.permission_prompts.as_deref() == Some("host"))
+        && config.prompt.is_none()
+        && {
+            use std::io::{IsTerminal, Read};
+            if std::io::stdin().is_terminal() {
+                false
+            } else {
+                let mut buffer = String::new();
+                let _ = std::io::stdin().read_to_string(&mut buffer);
+                buffer.trim().is_empty()
+            }
+        }
+    {
+        return fail(
+            "Input must be provided either through stdin or as a prompt argument when using --print",
+        );
     }
     // `--permission-prompts host` is the explicit form of enabling the SDK
     // stdio permission bridge; `none` forces deny-all prompts (the default
@@ -2237,7 +2258,7 @@ fn validate_headless_options(
     }
     if config.include_partial_messages && (!config.print || output_format != "stream-json") {
         return Err(
-            "--include-partial-messages requires --print and --output-format=stream-json"
+            "--include-partial-messages requires --print and --output-format=stream-json."
                 .to_string(),
         );
     }

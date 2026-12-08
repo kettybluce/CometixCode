@@ -319,6 +319,7 @@ Hook event enum 已覆盖 `SessionStart/Setup/SessionEnd/UserPromptSubmit/PreToo
 
 
 ### 11.9 CLI `--help` 全量审计（2026-12-07）
+- print 模式参数组合校验顺序/文案对齐：`--input-format=stream-json` 与 `--include-partial-messages` 报错补句号；带 `--permission-prompt-tool`/`--permission-prompts host` 且无 prompt/`-p` 输入时由“Input must be provided …”优先（官方顺序）；`--no-session-persistence`（无 prompt、非 TTY）也先报输入错误。5 组组合 transcript 逐字节一致。
 - 非交互启动对齐：piped stdin 且无 prompt/`-p` 时（含 bare 与 `-p`），按官方输出 `Error: Input must be provided either through stdin or as a prompt argument when using --print`（stderr，exit1），不再误启 TUI；print 的 debug 日志汇不再硬编码 stderr，仅 `--debug-to-stderr`/配置时输出（消除多余 `[DEBUG]` 噪声）。
 - 产品版本统一为 `2.1.332`（Cargo.toml 版本 0.2.0→2.1.332）：`--version`、doctor 版本（改用 `env!("CARGO_PKG_VERSION")`）、欢迎横幅、会话记录版本等处均与官方一致。
 - 值校验对齐：`--thinking`∈{enabled,adaptive,disabled}、`--max-thinking-tokens`/`--max-turns` 必须为数字（否则官方文案 `... must be a number`）；`--effort` 非法值按官方打印 `Warning: Unknown --effort value '<v>' — ignoring it and using the default effort. Valid values: low, medium, high, xhigh, max.`（**stderr、仅一次**，故从 validate_values 移到 dispatch 打印，避免重复调用时双打印）。10 组值校验 transcript 逐字节一致。
