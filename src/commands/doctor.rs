@@ -113,7 +113,7 @@ mod tests {
     fn sample_diagnostic() -> DiagnosticInfo {
         DiagnosticInfo {
             installation_type: InstallationType::Development,
-            version: "0.2.0".to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
             installation_path: "/opt/cometix/target/debug/cometix".to_string(),
             invoked_binary: "cometix".to_string(),
             config_install_method: "not set".to_string(),
@@ -159,7 +159,7 @@ mod tests {
     fn doctor_cli_report_reports_clean_and_warning_states() {
         let clean = format_doctor_cli_report(&sample_diagnostic());
         assert!(clean.starts_with("CometixCode doctor\n\n"));
-        assert!(clean.contains("Running: development (0.2.0)"));
+        assert!(clean.contains("Running: development (2.1.332)"));
         assert!(clean.contains("Config install method: not set"));
         assert!(clean.contains("Search: OK (bundled)"));
         assert!(clean.contains("No installation issues found."));
