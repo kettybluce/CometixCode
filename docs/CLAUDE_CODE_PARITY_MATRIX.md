@@ -319,6 +319,7 @@ Hook event enum 已覆盖 `SessionStart/Setup/SessionEnd/UserPromptSubmit/PreToo
 
 
 ### 11.9 CLI `--help` 全量审计（2026-12-07）
+- headless 输出格式细分：`-p --output-format json/stream-json` 未登录时输出结构化 `result` 记录（`type:"result", is_error:true, subtype:"success", terminal_reason:"api_error", result:"Not logged in · Please run /login"` 等官方字段，动态字段归一后一致）；`-p --output-format stream-json` 无 `--verbose` 报 `Error: When using --print, --output-format=stream-json requires --verbose`。
 - headless 未登录对齐：`-p`（或 argv/stdin 提供 prompt）在无凭据时，按官方先输出 stdout `Not logged in · Please run /login` 并 exit 1，不再发起 API 请求报 `cannot retry: Could not resolve authentication method…`。
 - print 模式参数组合校验顺序/文案对齐：`--input-format=stream-json` 与 `--include-partial-messages` 报错补句号；带 `--permission-prompt-tool`/`--permission-prompts host` 且无 prompt/`-p` 输入时由“Input must be provided …”优先（官方顺序）；`--no-session-persistence`（无 prompt、非 TTY）也先报输入错误。5 组组合 transcript 逐字节一致。
 - 非交互启动对齐：piped stdin 且无 prompt/`-p` 时（含 bare 与 `-p`），按官方输出 `Error: Input must be provided either through stdin or as a prompt argument when using --print`（stderr，exit1），不再误启 TUI；print 的 debug 日志汇不再硬编码 stderr，仅 `--debug-to-stderr`/配置时输出（消除多余 `[DEBUG]` 噪声）。

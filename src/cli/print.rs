@@ -151,6 +151,9 @@ pub fn run(config: &CliConfig) -> i32 {
     if !matches!(format.as_str(), "text" | "json" | "stream-json") {
         return fail(&format!("unsupported output format `{format}`"));
     }
+    if format == "stream-json" && !config.verbose {
+        return fail("When using --print, --output-format=stream-json requires --verbose");
+    }
     // A permission bridge flag with no prompt/`-p` input is preempted by the
     // "input must be provided" error (official checks prompt availability
     // before these flag combinations).
@@ -248,9 +251,13 @@ pub fn run(config: &CliConfig) -> i32 {
         Err(error) => return fail(&error),
     };
     // Headless mode reports not-logged-in before any request, like the official
-    // CLI (stdout, exit 1).
+    // CLI. JSON/stream-json emit a structured `result` record; text is plain.
     if !crate::utils::auth::get_auth_token_source().has_token {
-        println!("Not logged in \u{00b7} Please run /login");
+        if format == "json" || format == "stream-json" {
+            emit_auth_error_result("Not logged in \u{00b7} Please run /login");
+        } else {
+            println!("Not logged in \u{00b7} Please run /login");
+        }
         return 1;
     }
     let started = std::time::Instant::now();
@@ -2324,6 +2331,61 @@ fn effective_output_format(config: &CliConfig) -> String {
             .clone()
             .unwrap_or_else(|| "text".to_string())
     }
+}
+
+/// Structured `result` record for an auth failure in json/stream-json output.
+fn emit_auth_error_result(message: &str) {
+    let usage = serde_json::json!({
+        "output_tokens_details": {"thinking_tokens": 0},
+        "input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 0,
+        "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0},
+        "service_tier": "standard",
+        "cache_creation": {"ephemeral_1h_input_tokens": 0, "ephemeral_5m_input_tokens": 0},
+        "inference_geo": "",
+        "iterations": [],
+        "speed": "standard",
+        "fallback_credit": null
+    });
+    let subagent_stats = serde_json::json!({
+        "spawned": 0,
+        "requested": {"background": 0, "foreground": 0, "unset": 0},
+        "started_in_background": 0,
+        "max_depth": 0,
+        "spawned_by_subagents": 0,
+        "completed": 0,
+        "failed": 0,
+        "killed": {"parent": 0, "user": 0, "system": 0},
+        "refused": {"depth_limit": 0, "concurrency_limit": 0, "budget": 0},
+        "by_type": {}
+    });
+    let record = serde_json::json!({
+        "duration_api_ms": 0,
+        "stop_reason": "stop_sequence",
+        "session_id": crate::bootstrap::state::get_session_id(),
+        "total_cost_usd": 0,
+        "usage": usage,
+        "modelUsage": {},
+        "permission_denials": [],
+        "terminal_reason": "api_error",
+        "fast_mode_state": "off",
+        "fast_mode_disabled_reason": "sdk_opt_in_required",
+        "subagent_stats": subagent_stats,
+        "safety_stops": 0,
+        "is_error": true,
+        "num_turns": 1,
+        "subtype": "success",
+        "api_error_status": null,
+        "result": message,
+        "type": "result",
+        "duration_ms": 0,
+        "uuid": uuid::Uuid::new_v4().to_string(),
+        "queued_turn_count": 0,
+        "result_index": 0
+    });
+    json_line(record);
 }
 
 fn emit_result(
