@@ -260,6 +260,34 @@ pub fn format_resolution_error(result: &super::dependency_resolver::ResolutionRe
 /// Maps to: CC pluginInstallationHelpers.ts:348-481#installResolvedPlugin.
 /// Option<Value> retains raw first-read marketplace locations until Node's
 /// path consumer; narrowing them to Option<&str> would silently skip installs.
+/// Merge a local plugin's `dependencies` from its source `plugin.json` into its
+/// marketplace entry, so dependency resolution sees manifest-declared deps (the
+/// marketplace catalog entry may omit them).
+fn enrich_manifest_dependencies(entry: &mut Value, location: Option<&Value>) {
+    if entry.get("dependencies").is_some() {
+        return;
+    }
+    let Some(base) = location.and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    if !super::schemas::is_local_plugin_source(&entry["source"]) {
+        return;
+    }
+    let Some(source) = entry.get("source").and_then(Value::as_str) else {
+        return;
+    };
+    let manifest_path = std::path::Path::new(base)
+        .join(source)
+        .join(".claude-plugin")
+        .join("plugin.json");
+    if let Ok(text) = std::fs::read_to_string(manifest_path)
+        && let Ok(manifest) = serde_json::from_str::<Value>(&text)
+        && let Some(deps) = manifest.get("dependencies")
+    {
+        entry["dependencies"] = deps.clone();
+    }
+}
+
 pub async fn install_resolved_plugin(
     plugin_id: &str,
     entry: &Value,
@@ -268,6 +296,13 @@ pub async fn install_resolved_plugin(
 ) -> anyhow::Result<InstallCoreResult> {
     use super::marketplace_manager::get_plugin_by_id;
     use InstallCoreResult::*;
+    // Enrich the root entry with manifest-declared dependencies.
+    let entry_owned = {
+        let mut value = entry.clone();
+        enrich_manifest_dependencies(&mut value, marketplace_install_location);
+        value
+    };
+    let entry: &Value = &entry_owned;
     let setting_source = SettingSource::from(
         super::plugin_identifier::scope_to_setting_source(scope).map_err(anyhow::Error::msg)?,
     );
@@ -322,15 +357,15 @@ pub async fn install_resolved_plugin(
                 }
                 let found = get_plugin_by_id(&id).await;
                 if let Some(found) = &found {
+                    let mut enriched = found.entry.clone();
+                    enrich_manifest_dependencies(&mut enriched, found.marketplace_install_location.as_ref());
                     dep_info.lock().unwrap().insert(
                         id,
-                        (
-                            found.entry.clone(),
-                            found.marketplace_install_location.clone(),
-                        ),
+                        (enriched.clone(), found.marketplace_install_location.clone()),
                     );
+                    return Ok(Some(enriched));
                 }
-                Ok(found.map(|found| found.entry))
+                Ok(None)
             }
         },
         &super::dependency_resolver::get_enabled_plugin_ids_for_scope(setting_source),

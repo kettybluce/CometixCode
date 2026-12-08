@@ -267,14 +267,21 @@ pub fn format_dependency_count_suffix(deps: &[String]) -> String {
     if deps.is_empty() {
         String::new()
     } else {
+        // Official lists the dependency names after a colon, using the bare
+        // plugin name (marketplace qualifier stripped).
+        let names: Vec<&str> = deps
+            .iter()
+            .map(|dep| dep.split('@').next().unwrap_or(dep))
+            .collect();
         format!(
-            " (+ {} {})",
+            " (+ {} {}: {})",
             deps.len(),
             if deps.len() == 1 {
                 "dependency"
             } else {
                 "dependencies"
-            }
+            },
+            names.join(", ")
         )
     }
 }

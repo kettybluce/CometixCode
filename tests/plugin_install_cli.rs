@@ -150,3 +150,48 @@ fn install_missing_and_no_arg() {
     assert!(!no_arg.status.success());
     assert_eq!(stderr(&no_arg).trim(), "error: missing required argument 'plugin'");
 }
+
+#[test]
+fn install_pulls_manifest_dependencies() {
+    let f = Fixture::new();
+    let src = f.root.join("depmkt");
+    fs::create_dir_all(src.join(".claude-plugin")).unwrap();
+    fs::create_dir_all(src.join("parent").join(".claude-plugin")).unwrap();
+    fs::create_dir_all(src.join("child").join(".claude-plugin")).unwrap();
+    fs::write(
+        src.join("parent").join(".claude-plugin").join("plugin.json"),
+        serde_json::to_vec(&json!({"name":"parent","version":"1.0.0","description":"Parent","dependencies":["child"]})).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        src.join("child").join(".claude-plugin").join("plugin.json"),
+        serde_json::to_vec(&json!({"name":"child","version":"1.0.0","description":"Child"})).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        src.join(".claude-plugin").join("marketplace.json"),
+        serde_json::to_vec(&json!({
+            "name": "dm",
+            "owner": {"name": "me"},
+            "plugins": [
+                {"name": "parent", "source": "./parent", "description": "Parent"},
+                {"name": "child", "source": "./child", "description": "Child"}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(f.run(&["plugin", "marketplace", "add", &src.to_string_lossy()]).status.success());
+
+    let out = f.run(&["plugin", "install", "parent@dm"]);
+    assert!(out.status.success(), "stderr={}", stderr(&out));
+    assert!(
+        stdout(&out).contains("√ Successfully installed plugin: parent@dm (scope: user) (+ 1 dependency: child)"),
+        "out={}",
+        stdout(&out)
+    );
+    // The dependency is installed alongside the parent.
+    let ids = f.installed_ids();
+    assert!(ids.contains(&"parent@dm".to_string()), "ids={ids:?}");
+    assert!(ids.contains(&"child@dm".to_string()), "ids={ids:?}");
+}
