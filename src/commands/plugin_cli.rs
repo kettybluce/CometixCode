@@ -679,7 +679,16 @@ fn collect_rows() -> Vec<PluginRow> {
     let installed = installed.lock().unwrap().clone();
     let enabled = enabled_plugins_map();
     let known = known_marketplace_names();
-    build_rows(&installed, &enabled, &known)
+    let mut rows = build_rows(&installed, &enabled, &known);
+    // `projectEnabled` reflects the project-scope settings specifically.
+    let project_enabled = crate::utils::settings::get_enabled_plugins_raw(
+        crate::utils::settings::SettingSource::Project,
+    )
+    .unwrap_or_default();
+    for row in &mut rows {
+        row.project_enabled = project_enabled.get(&row.id) == Some(&Value::Bool(true));
+    }
+    rows
 }
 
 /// Merge `enabledPlugins` from the editable settings files (user → project →
