@@ -104,6 +104,7 @@ pub fn register_plugin_installation(
             last_updated: Some(now),
             install_path: info.install_path.display().to_string(),
             git_commit_sha: None,
+            auto: None,
         },
         scope,
         project_path,
@@ -127,6 +128,7 @@ pub async fn cache_and_register_plugin(
     scope: super::schemas::PluginScope,
     project_path: Option<&str>,
     local_source: Option<&Path>,
+    auto: bool,
 ) -> anyhow::Result<PathBuf> {
     let source = if entry["source"].is_string() {
         local_source
@@ -187,6 +189,7 @@ pub async fn cache_and_register_plugin(
             last_updated: Some(now),
             install_path: final_path.display().to_string(),
             git_commit_sha: sha,
+            auto: auto.then_some(true),
         },
         scope,
         project_path,
@@ -427,7 +430,7 @@ pub async fn install_resolved_plugin(
         } else {
             None
         };
-        cache_and_register_plugin(id, &entry, scope, project_path.as_deref(), local.as_deref())
+        cache_and_register_plugin(id, &entry, scope, project_path.as_deref(), local.as_deref(), id != plugin_id)
             .await?;
     }
     super::cache_utils::clear_all_caches();

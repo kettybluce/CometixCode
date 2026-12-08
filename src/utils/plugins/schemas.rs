@@ -96,6 +96,9 @@ pub struct InstalledPlugin {
     pub install_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_commit_sha: Option<String>,
+    /// True when installed automatically as another plugin's dependency.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<bool>,
 }
 
 /// Maps to: CC `utils/plugins/schemas.ts:1666-1668#InstalledPluginsFileV1`.
@@ -1360,6 +1363,12 @@ pub fn installed_plugin_schema() -> &'static Schema {
                     .optional()
                     .describe("Git commit SHA for git-based plugins (for version tracking)"),
             ),
+            (
+                "auto",
+                zod::boolean()
+                    .optional()
+                    .describe("True when installed automatically as a dependency"),
+            ),
         ])
     })
 }
@@ -1427,6 +1436,12 @@ pub fn plugin_installation_entry_schema() -> &'static Schema {
                 zod::string()
                     .optional()
                     .describe("Git commit SHA for git-based plugins"),
+            ),
+            (
+                "auto",
+                zod::boolean()
+                    .optional()
+                    .describe("True when installed automatically as a dependency"),
             ),
         ])
     })

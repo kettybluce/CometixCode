@@ -390,6 +390,9 @@ pub fn add_installed_plugin(
     if let Some(value) = metadata.git_commit_sha {
         entry.insert("gitCommitSha".into(), Value::String(value));
     }
+    if metadata.auto == Some(true) {
+        entry.insert("auto".into(), Value::Bool(true));
+    }
     if let Some(path) = project_path.filter(|path| !path.is_empty()) {
         entry.insert("projectPath".into(), Value::String(path.into()));
     }
@@ -590,6 +593,7 @@ mod tests {
             last_updated: None,
             install_path: "/new".into(),
             git_commit_sha: None,
+            auto: None,
         }
     }
     fn settings(value: Value) {
@@ -677,6 +681,7 @@ mod tests {
                 last_updated: Some("U".into()),
                 install_path: "/new".into(),
                 git_commit_sha: Some("sha".into()),
+                auto: None,
             },
             PluginScope::Project,
             Some("/current"),

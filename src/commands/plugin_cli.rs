@@ -393,6 +393,11 @@ fn uninstall_output(
     if result.success {
         let scope = result.scope.unwrap_or(requested_scope);
         let scope_s = scope_str(scope);
+        let note = result
+            .stderr_note
+            .clone()
+            .map(|text| format!("{text}\n"))
+            .unwrap_or_default();
         if json {
             let id = result.plugin_id.as_deref().unwrap_or(input).to_string();
             let mut object = Map::new();
@@ -412,6 +417,7 @@ fn uninstall_output(
                     "Nothing to prune (no auto-installed plugins at {scope_s} scope).\n"
                 ));
             }
+            out.push_str(&note);
             (out, String::new(), 0)
         }
     } else {
@@ -456,11 +462,14 @@ fn run_prune(args: &[String]) -> i32 {
         return 0;
     }
     let mut scope_arg: Option<String> = None;
+    let mut dry_run = false;
+    let mut yes = false;
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
         match arg.as_str() {
-            "--dry-run" | "-y" | "--yes" => {}
+            "--dry-run" => dry_run = true,
+            "-y" | "--yes" => yes = true,
             "-s" | "--scope" => {
                 index += 1;
                 match args.get(index) {
@@ -489,7 +498,90 @@ fn run_prune(args: &[String]) -> i32 {
             return 1;
         }
     };
-    println!("{}", prune_message(scope));
+    let scope_s = scope_str(scope);
+    let project_path = matches!(scope, PluginScope::Project | PluginScope::Local)
+        .then(|| crate::bootstrap::state::get_original_cwd().display().to_string());
+    // Auto-installed entries at this scope that no installed plugin still needs.
+    let auto_entries: Vec<(String, String)> = {
+        let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
+        let guard = installed.lock().unwrap();
+        let mut out = Vec::new();
+        if let Some(plugins) = guard.get("plugins").and_then(Value::as_object) {
+            for (id, installs) in plugins {
+                let Some(entry) = installs
+                    .as_array()
+                    .and_then(|entries| {
+                        entries.iter().find(|entry| entry["scope"].as_str() == Some(scope_s))
+                    })
+                else {
+                    continue;
+                };
+                if entry["auto"] != Value::Bool(true) {
+                    continue;
+                }
+                let version = entry["version"].as_str().unwrap_or("unknown").to_string();
+                out.push((id.clone(), version));
+            }
+        }
+        out
+    };
+    let candidates: Vec<(String, String)> = auto_entries
+        .into_iter()
+        .filter(|(id, _)| {
+            crate::services::plugins::plugin_operations::reverse_dependents_from_disk(id).is_empty()
+        })
+        .collect();
+    if candidates.is_empty() {
+        println!("{}", prune_message(scope));
+        return 0;
+    }
+    let count = candidates.len();
+    let noun = if count == 1 { "plugin" } else { "plugins" };
+    if dry_run || !yes {
+        println!("{count} auto-installed {noun} no longer needed at {scope_s} scope:");
+        for (id, version) in &candidates {
+            println!("  {id} ({version})");
+        }
+        if dry_run {
+            return 0;
+        }
+        println!("Not a TTY — run `cometix plugin prune -y` to remove.");
+        return 0;
+    }
+    // Remove the orphaned auto-installed plugins.
+    let source = match scope {
+        PluginScope::Project => crate::utils::settings::SettingSource::Project,
+        PluginScope::Local => crate::utils::settings::SettingSource::Local,
+        _ => crate::utils::settings::SettingSource::User,
+    };
+    if let Some(entries) = crate::utils::settings::get_enabled_plugins_raw(source) {
+        let mut updated = entries.clone();
+        for (id, _) in &candidates {
+            updated.insert(id.clone(), Value::Null);
+        }
+        let _ = crate::utils::settings::update_settings_for_source(
+            source,
+            &Map::from_iter([("enabledPlugins".into(), Value::Object(updated))]),
+        );
+    }
+    for (id, _) in &candidates {
+        let _ = crate::utils::plugins::installed_plugins_manager::remove_plugin_installation(
+            id,
+            scope,
+            project_path.as_deref(),
+        );
+        crate::utils::plugins::plugin_options_storage::delete_plugin_options(id);
+        block_on(crate::utils::plugins::plugin_directories::delete_plugin_data_dir(id));
+    }
+    crate::utils::plugins::cache_utils::clear_all_caches();
+    let names: Vec<String> = candidates
+        .iter()
+        .map(|(id, _)| id.split('@').next().unwrap_or(id).to_string())
+        .collect();
+    println!(
+        "Removed {count} auto-installed {noun}: {}",
+        names.join(", ")
+    );
     0
 }
 
@@ -1108,6 +1200,7 @@ mod tests {
             plugin_name: Some(id.split('@').next().unwrap_or(id).to_string()),
             scope: Some(scope),
             reverse_dependents: None,
+            stderr_note: None,
         }
     }
 

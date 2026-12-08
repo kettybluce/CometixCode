@@ -72,6 +72,9 @@ pub struct PluginOperationResult {
     pub plugin_name: Option<String>,
     pub scope: Option<PluginScope>,
     pub reverse_dependents: Option<Vec<String>>,
+    /// Extra note printed to stderr (not part of the success message), e.g. the
+    /// "auto-installed dependency no longer needed" hint after uninstall.
+    pub stderr_note: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PluginUpdateResult {
@@ -86,7 +89,7 @@ pub struct PluginUpdateResult {
 /// Maps to: CC pluginOperations.ts:180-201#findPluginInSettings.
 /// Reverse dependents computed from installed plugins' on-disk manifests, since
 /// the loaded manifest may omit `dependencies`.
-fn reverse_dependents_from_disk(target_id: &str) -> Vec<String> {
+pub(crate) fn reverse_dependents_from_disk(target_id: &str) -> Vec<String> {
     let target_name = parse_plugin_identifier(target_id).name;
     let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
     let guard = installed.lock().unwrap();
@@ -286,7 +289,8 @@ pub async fn install_plugin_op(
     };
     let result = install_resolved_plugin(&id, &entry, scope, location.as_ref()).await?;
     let failure = match result {
-        InstallCoreResult::Success { dep_note, .. } => {
+        InstallCoreResult::Success { closure, dep_note } => {
+            mark_auto_installed(&closure, &id);
             return Ok(PluginOperationResult {
                 success: true,
                 message: format!(
@@ -321,6 +325,36 @@ pub async fn install_plugin_op(
         ..Default::default()
     })
 }
+/// Mark the closure's non-root plugins as auto-installed in installed_plugins.json.
+fn mark_auto_installed(closure: &[String], root_id: &str) {
+    let ids: Vec<&String> = closure.iter().filter(|id| id.as_str() != root_id).collect();
+    if ids.is_empty() {
+        return;
+    }
+    let path = crate::utils::plugins::plugin_directories::get_plugins_directory()
+        .join("installed_plugins.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    if let Some(plugins) = value.get_mut("plugins").and_then(Value::as_object_mut) {
+        for id in ids {
+            if let Some(installs) = plugins.get_mut(id.as_str()).and_then(Value::as_array_mut) {
+                for install in installs {
+                    if let Some(object) = install.as_object_mut() {
+                        object.insert("auto".into(), Value::Bool(true));
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap_or_default());
+    crate::utils::plugins::installed_plugins_manager::clear_installed_plugins_cache();
+    crate::utils::plugins::cache_utils::clear_all_caches();
+}
+
 /// Maps to: CC pluginOperations.ts:427-558#uninstallPluginOp.
 pub async fn uninstall_plugin_op(
     plugin: &str,
@@ -403,6 +437,19 @@ pub async fn uninstall_plugin_op(
         });
     };
     let install_path = installation["installPath"].as_str().map(str::to_owned);
+    // Capture manifest dependencies before the plugin files are removed, so we
+    // can note auto-installed dependencies that become orphaned.
+    let dependency_names: Vec<String> = install_path
+        .as_deref()
+        .map(|path| std::path::Path::new(path).join(".claude-plugin").join("plugin.json"))
+        .and_then(|manifest| std::fs::read_to_string(manifest).ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| {
+            value.get("dependencies").and_then(Value::as_array).map(|deps| {
+                deps.iter().filter_map(Value::as_str).map(str::to_owned).collect()
+            })
+        })
+        .unwrap_or_default();
     let mut changed = entries;
     changed.insert(id.clone(), Value::Null);
     let _ = update_settings_for_source(
@@ -432,6 +479,51 @@ pub async fn uninstall_plugin_op(
         }
     }
     let suffix = format_reverse_dependents_suffix(Some(&deps));
+    // Note auto-installed dependencies that are now orphaned (no enabled plugin
+    // still requires them). The official CLI prints this to stderr.
+    let orphaned: Vec<String> = {
+        let installed_ids: std::collections::HashSet<String> = {
+            let installed = load_installed_plugins_v2();
+            let guard = installed.lock().unwrap();
+            guard
+                .get("plugins")
+                .and_then(Value::as_object)
+                .map(|plugins| plugins.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        let marketplace = parse_plugin_identifier(&id).marketplace;
+        dependency_names
+            .iter()
+            .filter_map(|dep| {
+                let dep_id = if dep.contains('@') {
+                    dep.clone()
+                } else {
+                    marketplace
+                        .as_ref()
+                        .filter(|m| !m.is_empty())
+                        .map(|m| format!("{dep}@{m}"))
+                        .unwrap_or_else(|| dep.clone())
+                };
+                if !installed_ids.contains(&dep_id) {
+                    return None;
+                }
+                if !reverse_dependents_from_disk(&dep_id).is_empty() {
+                    return None;
+                }
+                Some(parse_plugin_identifier(&dep_id).name)
+            })
+            .collect()
+    };
+    let stderr_note = if orphaned.is_empty() {
+        None
+    } else {
+        let count = orphaned.len();
+        Some(format!(
+            "{count} auto-installed {} no longer needed: {}. Run `cometix plugin prune` to remove.",
+            if count == 1 { "dependency" } else { "dependencies" },
+            orphaned.join(", ")
+        ))
+    };
     Ok(PluginOperationResult {
         success: true,
         message: format!(
@@ -442,6 +534,7 @@ pub async fn uninstall_plugin_op(
         plugin_name: Some(name),
         scope: Some(scope),
         reverse_dependents: (!deps.is_empty()).then_some(deps),
+        stderr_note,
     })
 }
 /// Maps to: CC pluginOperations.ts:573-747#setPluginEnabledOp.
@@ -641,6 +734,7 @@ pub async fn set_plugin_enabled_op(
         plugin_name: Some(name),
         scope: Some(resolved),
         reverse_dependents: (!deps.is_empty()).then_some(deps),
+        stderr_note: None,
     })
 }
 /// Maps to: CC pluginOperations.ts:756-761#enablePluginOp.
