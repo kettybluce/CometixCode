@@ -202,6 +202,34 @@ impl CliConfig {
                 "error: option '--permission-mode <mode>' argument '{mode}' is invalid. Allowed choices are acceptEdits, auto, bypassPermissions, manual, dontAsk, plan."
             ));
         }
+        if let Some(thinking) = &self.thinking
+            && !matches!(thinking.as_str(), "enabled" | "adaptive" | "disabled")
+        {
+            return Err(format!(
+                "error: option '--thinking <mode>' argument '{thinking}' is invalid. Allowed choices are enabled, adaptive, disabled."
+            ));
+        }
+        if let Some(tokens) = &self.max_thinking_tokens
+            && tokens.parse::<f64>().is_err()
+        {
+            return Err(format!(
+                "error: option '--max-thinking-tokens <tokens>' argument '{tokens}' is invalid. must be a number"
+            ));
+        }
+        if let Some(turns) = &self.max_turns
+            && turns.parse::<f64>().is_err()
+        {
+            return Err(format!(
+                "error: option '--max-turns <turns>' argument '{turns}' is invalid. must be a number"
+            ));
+        }
+        if let Some(effort) = &self.effort
+            && !matches!(effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max")
+        {
+            // Surfaced once by dispatch (see `dispatch`), not here, because
+            // `validate_values` may be called more than once per process.
+            let _ = effort;
+        }
         Ok(())
     }
 

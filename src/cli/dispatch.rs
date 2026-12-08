@@ -119,6 +119,13 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
         eprintln!("{message}");
         return Some(1);
     }
+    if let Some(effort) = &config.effort
+        && !matches!(effort.as_str(), "low" | "medium" | "high" | "xhigh" | "max")
+    {
+        eprintln!(
+            "Warning: Unknown --effort value '{effort}' — ignoring it and using the default effort. Valid values: low, medium, high, xhigh, max."
+        );
+    }
     apply_live_env_side_effects(config);
 
     // Early standalone commands read settings before `main::run` installs the
