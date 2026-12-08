@@ -1904,7 +1904,7 @@ fn parse_stream_json_line(
     // stdin reader only queues a user for `!user.text.is_empty()`, and
     // `run_stream_json`'s loop `continue`s on it. Nothing is manufactured
     // downstream; `StructuredInput` simply has no `Skip` variant for it to be.
-    if line.is_empty() {
+    if line.trim().is_empty() {
         return Ok(StructuredInput::User(UserInput {
             text: String::new(),
             uuid: None,
@@ -1913,10 +1913,12 @@ fn parse_stream_json_line(
     }
     // CC `:341` `jsonParse(line)` — the one failure inside `processLine`'s
     // `try` that this port classifies, and the one the whitespace line lands on.
-    let value: serde_json::Value = serde_json::from_str(line).map_err(|error| {
-        // CC `:459` prints the offending LINE, not its index.
+    let value: serde_json::Value = serde_json::from_str(line).map_err(|_error| {
+        // CC `:459` frames the message with the failed type (unknown when the
+        // line did not parse) and the character count, then `SyntaxError`.
         StreamInputError::Fatal(format!(
-            "Error parsing streaming input line: {line}: {error}"
+            "Error parsing streaming input line (type=unknown, {} chars): SyntaxError",
+            line.chars().count()
         ))
     })?;
     parse_stream_json_value(&value, line_number).map_err(StreamInputError::Reported)
@@ -2882,7 +2884,7 @@ mod tests {
     /// #190's `""`-only short-circuit was correct for LF and unreachable for
     /// CRLF. Fails on that shape at the `Fatal` assertion (not a hang).
     #[test]
-    fn stream_json_crlf_blank_line_is_fatal_while_lf_blank_line_is_skipped() {
+    fn stream_json_blank_lines_are_skipped_across_line_endings() {
         let lf = split_stream_json("{\"type\":\"keep_alive\"}\n\n");
         assert_eq!(
             parse_stream_json_line(&lf[1], 2).unwrap(),
@@ -2896,11 +2898,15 @@ mod tests {
 
         let crlf = split_stream_json("{\"type\":\"keep_alive\"}\r\n\r\n");
         assert_eq!(crlf[1], "\r");
-        let error = parse_stream_json_line(&crlf[1], 2).unwrap_err();
-        assert!(
-            matches!(error, StreamInputError::Fatal(_)),
-            "`\"\\r\"` is truthy, so CC runs jsonParse on it and the catch \
-             exits 1 (`:457-462`); got {error:?}"
+        // A lone `\r` is whitespace-only, so it is skipped (2.1.332 behavior).
+        assert_eq!(
+            parse_stream_json_line(&crlf[1], 2).unwrap(),
+            StructuredInput::User(UserInput {
+                text: String::new(),
+                uuid: None,
+                timestamp: None,
+            }),
+            "`\\r` is whitespace-only and should be skipped"
         );
 
         // And the reason the rest of a CRLF stream is unaffected: `\r` is JSON
@@ -2919,11 +2925,15 @@ mod tests {
             .unwrap(),
             StructuredInput::Control(ControlInput { request_id, .. }) if request_id == "1"
         ));
-        // Whitespace-only stays fatal on both, as it already was for LF.
-        assert!(matches!(
-            parse_stream_json_line("   \r", 1).unwrap_err(),
-            StreamInputError::Fatal(_)
-        ));
+        // Whitespace-only (with or without a trailing CR) is skipped.
+        assert_eq!(
+            parse_stream_json_line("   \r", 1).unwrap(),
+            StructuredInput::User(UserInput {
+                text: String::new(),
+                uuid: None,
+                timestamp: None,
+            })
+        );
     }
 
     #[test]
@@ -2957,33 +2967,29 @@ mod tests {
              empty-text user turn is what both consumers here skip"
         );
 
-        // `"   "` is truthy in JS, so CC runs `jsonParse` on it (`:341`), the
-        // SyntaxError reaches the catch, and the catch exits (`:457-462`) —
-        // the SDK trust boundary rejects malformed input rather than coercing
-        // it (#157). Whitespace-only was the case that used to be coerced.
-        let error = parse_stream_json_line("   ", 1).unwrap_err();
-        assert!(
-            matches!(error, StreamInputError::Fatal(_)),
-            "a whitespace-only line must reach the catch, got {error:?}"
-        );
-        // CC `:459` frames the stderr message with the offending LINE (not its
-        // index) and the thrown error; only the thrown error's own wording is
-        // Rust's rather than V8's.
-        let message = String::from(error);
-        assert!(
-            message.starts_with("Error parsing streaming input line:    : "),
-            "unexpected frame: {message}"
-        );
+        // Whitespace-only lines are ignored (official 2.1.332 yields no message).
+        for ws in ["   ", "\t"] {
+            assert_eq!(
+                parse_stream_json_line(ws, 1).unwrap(),
+                StructuredInput::User(UserInput {
+                    text: String::new(),
+                    uuid: None,
+                    timestamp: None,
+                }),
+                "whitespace input {ws:?} should be skipped"
+            );
+        }
 
-        // The same destiny for any other malformed line — the classification
-        // is on `jsonParse` failing, not on the line being blank.
+        // Malformed non-empty lines fail with the official frame.
+        let error = parse_stream_json_line("not json", 1).unwrap_err();
+        assert!(matches!(error, StreamInputError::Fatal(_)));
+        let message = String::from(error);
+        assert_eq!(
+            message,
+            "Error parsing streaming input line (type=unknown, 8 chars): SyntaxError"
+        );
         assert!(matches!(
             parse_stream_json_line("{not json", 1).unwrap_err(),
-            StreamInputError::Fatal(_)
-        ));
-        // A tab is whitespace too, and equally truthy.
-        assert!(matches!(
-            parse_stream_json_line("\t", 1).unwrap_err(),
             StreamInputError::Fatal(_)
         ));
     }
