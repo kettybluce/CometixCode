@@ -107,6 +107,10 @@ fn run_auto_mode(args: &[String]) -> i32 {
     if command == "help" {
         return print_help(args.get(1).map(String::as_str));
     }
+    if command.starts_with('-') {
+        eprintln!("error: unknown option '{command}'");
+        return 1;
+    }
     match command.as_str() {
         "defaults" => run_defaults(&args[1..]),
         "config" => run_config(&args[1..]),
