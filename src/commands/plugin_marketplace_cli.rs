@@ -113,8 +113,12 @@ fn run_update(args: &[String]) -> i32 {
                 count += 1;
             }
         }
-        let noun = if count == 1 { "marketplace" } else { "marketplaces" };
-        println!("√ Successfully updated {count} {noun}");
+        if count == 0 {
+            println!("No marketplaces needed updating");
+        } else {
+            let noun = if count == 1 { "marketplace" } else { "marketplaces" };
+            println!("√ Successfully updated {count} {noun}");
+        }
         return 0;
     };
 
