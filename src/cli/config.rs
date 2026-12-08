@@ -185,6 +185,23 @@ impl CliConfig {
         if let Some(value) = &self.prompt_suggestions {
             super::value_parsers::parse_prompt_suggestions(value)?;
         }
+        if let Some(format) = &self.output_format
+            && !matches!(format.as_str(), "text" | "json" | "stream-json")
+        {
+            return Err(format!(
+                "error: option '--output-format <format>' argument '{format}' is invalid. Allowed choices are text, json, stream-json."
+            ));
+        }
+        if let Some(mode) = &self.permission_mode
+            && !matches!(
+                mode.as_str(),
+                "acceptEdits" | "auto" | "bypassPermissions" | "manual" | "dontAsk" | "plan"
+            )
+        {
+            return Err(format!(
+                "error: option '--permission-mode <mode>' argument '{mode}' is invalid. Allowed choices are acceptEdits, auto, bypassPermissions, manual, dontAsk, plan."
+            ));
+        }
         Ok(())
     }
 

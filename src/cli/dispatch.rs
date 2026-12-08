@@ -99,12 +99,13 @@ fn channel_entry_from_token(
 
 /// Short-circuit Unimplemented reasons to stderr; returns exit code `1`.
 pub fn exit_unimplemented(reasons: &[String]) -> i32 {
-    if reasons.is_empty() {
-        eprintln!("Unimplemented: unknown");
-    } else if reasons.len() == 1 {
-        eprintln!("Unimplemented: {}", reasons[0]);
-    } else {
-        eprintln!("Unimplemented: {}", reasons.join(", "));
+    // Unknown options use the commander-style error; everything else stays
+    // "Unimplemented:".
+    match reasons {
+        [] => eprintln!("Unimplemented: unknown"),
+        [only] if only.starts_with('-') => eprintln!("error: unknown option '{only}'"),
+        [only] => eprintln!("Unimplemented: {only}"),
+        many => eprintln!("Unimplemented: {}", many.join(", ")),
     }
     1
 }
@@ -128,7 +129,7 @@ pub fn dispatch(config: &CliConfig) -> Option<i32> {
     }
 
     if config.show_version {
-        println!("{VERSION} (Claude Code)");
+        println!("{} ({})", crate::constants::product::PARITY_VERSION, crate::constants::product::NAME);
         return Some(0);
     }
 
