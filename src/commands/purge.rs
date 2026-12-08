@@ -146,6 +146,19 @@ fn run_purge(args: &[String]) -> i32 {
         return 1;
     }
 
+    // With no explicit path and not `--all`, purge confirms against the current
+    // directory and needs the keyboard; the official CLI refuses on a non-TTY
+    // even with --dry-run/-y/-i.
+    if !options.all && options.path.is_none() && !{
+        use std::io::IsTerminal;
+        std::io::stdin().is_terminal()
+    } {
+        eprintln!("CometixCode can't read the keyboard here: stdin is not a terminal (it is piped, redirected, or supplied by the program that launched cometix), and on Windows it can't fall back to the console for input yet.");
+        eprintln!("Run cometix directly in Windows Terminal, PowerShell, or Command Prompt, without piping or redirecting its input.");
+        eprintln!("Or name a project path, without -i: cometix purge <path>. Add --dry-run to see what it would delete.");
+        return 1;
+    }
+
     let plan = match build_plan(&options) {
         Ok(plan) => plan,
         Err(message) => {

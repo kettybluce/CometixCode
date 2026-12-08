@@ -235,6 +235,21 @@ fn purge_reports_no_state_for_unknown_path() {
 }
 
 #[test]
+fn purge_without_path_non_tty_requires_a_terminal() {
+    let fixture = Fixture::new();
+    // No path and not `--all`: the official CLI needs the keyboard and refuses
+    // on a non-TTY, even for --dry-run/-y/-i.
+    for args in [vec!["purge"], vec!["purge", "--dry-run"], vec!["purge", "-y"], vec!["purge", "-i"]] {
+        let out = fixture.run(&args, None);
+        assert_eq!(out.status.code(), Some(1), "args={args:?}");
+        assert!(stdout(&out).is_empty(), "args={args:?}");
+        let err = stderr(&out);
+        assert!(err.contains("can't read the keyboard here"), "args={args:?} err={err}");
+        assert!(err.contains("Or name a project path, without -i: cometix purge <path>."), "err={err}");
+    }
+}
+
+#[test]
 fn purge_rejects_all_with_path_and_unknown_option() {
     let fixture = Fixture::new();
     let project = fixture.project("x");
