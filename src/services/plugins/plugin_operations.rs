@@ -553,7 +553,7 @@ pub async fn set_plugin_enabled_op(
             ..Default::default()
         });
     }
-    let deps = if !enabled {
+    let mut deps = if !enabled {
         let loaded = load_all_plugins().await?;
         find_reverse_dependents(
             &id,
@@ -566,6 +566,55 @@ pub async fn set_plugin_enabled_op(
     } else {
         vec![]
     };
+    if !enabled {
+        for dep in reverse_dependents_from_disk(&id) {
+            if !deps.contains(&dep) {
+                deps.push(dep);
+            }
+        }
+    }
+    if !enabled && !deps.is_empty() {
+        // Blocking matches the official CLI: a still-required plugin cannot be
+        // disabled on its own.
+        let target_name = parse_plugin_identifier(&id).name;
+        let required_by: Vec<String> = deps
+            .iter()
+            .map(|dep| parse_plugin_identifier(dep).name)
+            .collect();
+        let dep_ids: Vec<String> = {
+            let installed = crate::utils::plugins::installed_plugins_manager::load_installed_plugins_v2();
+            let guard = installed.lock().unwrap();
+            let plugins = guard.get("plugins").and_then(Value::as_object);
+            deps.iter()
+                .map(|dep| {
+                    let dep_name = parse_plugin_identifier(dep).name;
+                    plugins
+                        .and_then(|map| {
+                            map.keys()
+                                .find(|key| {
+                                    key.contains('@') && parse_plugin_identifier(key).name == dep_name
+                                })
+                                .cloned()
+                        })
+                        .unwrap_or_else(|| dep.clone())
+                })
+                .collect()
+        };
+        let mut chain: Vec<String> = dep_ids
+            .iter()
+            .map(|dep| format!("cometix plugin disable {dep}"))
+            .collect();
+        chain.push(format!("cometix plugin disable {id}"));
+        return Ok(PluginOperationResult {
+            message: format!(
+                "{} is still required by {}. Disable that plugin first, or disable everything together: {}",
+                target_name,
+                required_by.join(", "),
+                chain.join(" && ")
+            ),
+            ..Default::default()
+        });
+    }
     // CC rereads after the awaited reverse-dependent lookup; preserve edits
     // made while loadAllPlugins was pending instead of writing the guard snapshot.
     let mut entries = get_enabled_plugins_raw(source).unwrap_or_default();

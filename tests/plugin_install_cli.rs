@@ -195,6 +195,13 @@ fn install_pulls_manifest_dependencies() {
     assert!(ids.contains(&"parent@dm".to_string()), "ids={ids:?}");
     assert!(ids.contains(&"child@dm".to_string()), "ids={ids:?}");
 
+    // A still-required plugin cannot be disabled on its own.
+    let disabled = f.run(&["plugin", "disable", "child@dm"]);
+    assert!(!disabled.status.success());
+    let e = stderr(&disabled);
+    assert!(e.contains("child is still required by parent"), "stderr={e}");
+    assert!(e.contains("cometix plugin disable parent@dm && cometix plugin disable child@dm"), "stderr={e}");
+
     // Uninstalling a plugin that another enabled plugin depends on succeeds but
     // warns who still requires it.
     let child = f.run(&["plugin", "uninstall", "child@dm"]);
