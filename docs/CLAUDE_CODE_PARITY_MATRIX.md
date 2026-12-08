@@ -319,6 +319,7 @@ Hook event enum 已覆盖 `SessionStart/Setup/SessionEnd/UserPromptSubmit/PreToo
 
 
 ### 11.9 CLI `--help` 全量审计（2026-12-07）
+- 修复非交互校验回归：无 prompt/非 TTY 的 `Input must be provided …` 检查移回所有子命令/print 处理之后，避免抢先拦截 `auth status/logout/login --help`、`mcp`、`plugin` 等（该错误仍对 bare 与 `--no-session-persistence` 无 prompt 情形生效，后者在 no-session 分支内单独判定）。auth 各变体与官方一致。
 - `--input-format stream-json` 本地行处理对齐：非法 JSON 行报 `Error parsing streaming input line (type=unknown, N chars): SyntaxError`（N 为字符数）；纯空白行（含空格/制表/`\r`，LF 或 CRLF）在 2.1.332 静默跳过、不再报错；空 stdin 正常退出（exit0）。
 - headless 输出格式细分：`-p --output-format json/stream-json` 未登录时输出结构化 `result` 记录（`type:"result", is_error:true, subtype:"success", terminal_reason:"api_error", result:"Not logged in · Please run /login"` 等官方字段，动态字段归一后一致）；`-p --output-format stream-json` 无 `--verbose` 报 `Error: When using --print, --output-format=stream-json requires --verbose`。
 - headless 未登录对齐：`-p`（或 argv/stdin 提供 prompt）在无凭据时，按官方先输出 stdout `Not logged in · Please run /login` 并 exit 1，不再发起 API 请求报 `cannot retry: Could not resolve authentication method…`。
