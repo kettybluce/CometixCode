@@ -99,3 +99,26 @@ fn background_and_review_commands_print_help() {
         );
     }
 }
+
+#[test]
+fn auth_status_is_not_preempted_by_the_non_tty_input_check() {
+    // Regression: the "Input must be provided …" guard must run only after
+    // subcommand dispatch, never before `auth`.
+    let out = run(&["auth", "status"]);
+    assert!(matches!(out.status.code(), Some(0) | Some(1)), "code={:?} stderr={}", out.status.code(), stderr(&out));
+    assert!(stdout(&out).contains("\"loggedIn\""), "out={}", stdout(&out));
+    assert!(!stderr(&out).contains("Input must be provided"), "err={}", stderr(&out));
+}
+
+#[test]
+fn bare_non_tty_reports_input_required() {
+    let out = run(&[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout(&out).is_empty(), "out={}", stdout(&out));
+    assert!(
+        stderr(&out)
+            .contains("Input must be provided either through stdin or as a prompt argument when using --print"),
+        "err={}",
+        stderr(&out)
+    );
+}
