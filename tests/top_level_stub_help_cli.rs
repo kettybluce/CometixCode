@@ -46,7 +46,8 @@ fn stub_commands_print_real_help_and_exit_zero() {
 fn bare_help_still_shows_main_help() {
     let out = run(&["--help"]);
     assert_eq!(out.status.code(), Some(0));
-    assert!(stdout(&out).starts_with("Usage: cometix [options] [prompt]"));
+    assert!(stdout(&out).starts_with("Usage: cometix [options] [command] [prompt]"));
+    assert!(stdout(&out).contains("CometixCode - starts an interactive session by default"));
 }
 
 #[test]

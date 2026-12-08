@@ -319,6 +319,7 @@ Hook event enum 已覆盖 `SessionStart/Setup/SessionEnd/UserPromptSubmit/PreToo
 
 
 ### 11.9 CLI `--help` 全量审计（2026-12-07）
+- 顶层 `--help` 现改为官方 313 行 commander 帮助（`Usage: cometix [options] [command] [prompt]`，含 --agent/--agents/--append-system-prompt 等完整选项），产品名本地化（CometixCode/cometix/.cometix）后与官方逐字节一致。
 
 对 50 个命令/子命令的 `--help` 与官方 2.1.332 做**对称归一**比较（把 `CometixCode`/`Claude Code`、`Cometix`/`Claude`、`cometix`/`claude`、`.claude`/`.cometix`、`claude.ai`/`cometix.ai` 折叠为同一记号）：**0 处结构性差异**。即本地 `--help` 文案与官方结构完全一致，仅产品名/路径记号不同（预期差异）。
 
